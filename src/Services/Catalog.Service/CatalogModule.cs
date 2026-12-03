@@ -67,8 +67,10 @@ public static class CatalogServiceRegistration
         keepAliveConnection.Open();
         services.AddSingleton(keepAliveConnection);
 
+        // Pass connString (not the shared keepAliveConnection) so concurrent requests each get
+        // an isolated SqliteConnection backed by the same shared-cache in-memory database.
         services.AddDbContext<CatalogDbContext>(options =>
-            options.UseSqlite(keepAliveConnection),
+            options.UseSqlite(connString),
             contextLifetime: ServiceLifetime.Transient,
             optionsLifetime: ServiceLifetime.Singleton);
 

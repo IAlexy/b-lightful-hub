@@ -57,5 +57,17 @@ public class DevEnvironmentTests
         Assert.Contains("/api/catalog/categories", swaggerJson);
         Assert.Contains("/api/catalog/tags", swaggerJson);
         Assert.Contains("/api/catalog/graphql", swaggerJson);
+
+        // 5. Concurrent requests across Catalog, Customers, Ordering & Federated GraphQL succeed without SQLite contention
+        var concurrentTasks = Enumerable.Range(0, 8).SelectMany(_ => new[]
+        {
+            client.GetAsync("/api/catalog/products"),
+            client.GetAsync("/api/customers"),
+            client.GetAsync("/api/ordering/orders"),
+            client.PostAsJsonAsync("/graphql", new { query = "query { dashboard { totalProducts totalOrders } }" })
+        }).ToArray();
+
+        var responses = await Task.WhenAll(concurrentTasks);
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
     }
 }
