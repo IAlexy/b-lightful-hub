@@ -60,6 +60,11 @@
       color: #fcd34d;
       border-color: rgba(245, 158, 11, 0.45);
     }
+    .badge.danger {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.45);
+    }
     .nav-links { display: flex; gap: 10px; align-items: center; }
     .nav-links a {
       color: var(--accent);
@@ -236,6 +241,11 @@
           <select id="catalog-category-filter" data-testid="catalog-category-filter">
             <option value="">All Categories</option>
           </select>
+          <input id="catalog-search-input" placeholder="Search SKU or name..." data-testid="catalog-search-input" />
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.85rem; color:var(--muted);">
+            <input type="checkbox" id="catalog-include-archived" data-testid="catalog-include-archived" />
+            Include Archived
+          </label>
           <button class="secondary" id="catalog-refresh-btn" data-testid="catalog-refresh-btn">Refresh</button>
         </div>
         <table>
@@ -243,10 +253,11 @@
             <tr>
               <th>SKU</th>
               <th>Product Name</th>
-              <th>Category</th>
+              <th>Category &amp; Tags</th>
               <th>Unit Price (HT)</th>
-              <th>Bulk Tier</th>
+              <th>Volume Tiers</th>
               <th>Stock (Avail / Res)</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="catalog-tbody" data-testid="catalog-tbody"></tbody>
@@ -431,12 +442,17 @@
       document.querySelector('[data-testid="kpi-shipments"]').textContent = d.activeShipments;
     }
 
-    async function loadCatalog(category = '') {
-      const url = category ? `/api/catalog/products?category=${encodeURIComponent(category)}` : '/api/catalog/products';
+    async function loadCatalog(category = '', search = '', includeArchived = false) {
+      const params = new URLSearchParams();
+      if (category) params.set('category', category);
+      if (search) params.set('search', search);
+      if (includeArchived) params.set('includeArchived', 'true');
+      const qs = params.toString();
+      const url = qs ? `/api/catalog/products?${qs}` : '/api/catalog/products';
       const res = await fetch(url);
       const products = await res.json();
 
-      if (!category) {
+      if (!category && !search) {
         const select = document.getElementById('catalog-category-filter');
         const current = select.value;
         const categories = [...new Set(products.map((p) => p.category))].sort();
@@ -445,16 +461,87 @@
         select.value = current;
       }
 
-      document.getElementById('catalog-tbody').innerHTML = products.map((p) => `
+      document.getElementById('catalog-tbody').innerHTML = products.map((p) => {
+        const tiers = (p.volumePriceTiers && p.volumePriceTiers.length > 0)
+          ? p.volumePriceTiers.map((t) => `${t.minQuantity}+ @ ${fmtEur(t.unitPriceHt)} (-${t.discountPercent}%)`).join('<br />')
+          : `${p.bulkTierMinQuantity}+ @ ${fmtEur(p.bulkUnitPriceHt)} (-${p.bulkDiscountPercent}%)`;
+        const tagsHtml = (p.tags || []).map((t) =>
+          `<span class="tag-pill" style="background:${escapeHtml(t.color || '#0EA5E9')}">${escapeHtml(t.name)}</span>`
+        ).join('');
+        let stockBadge = '';
+        if (p.isArchived) {
+          stockBadge = '<span class="badge danger">Archived</span>';
+        } else if (p.isOutOfStock) {
+          stockBadge = '<span class="badge danger">Out of Stock</span>';
+        } else if (p.isLowStock) {
+          stockBadge = '<span class="badge warn">Low</span>';
+        }
+        const archiveAction = p.isArchived
+          ? `<button class="secondary" data-testid="unarchive-btn-${escapeHtml(p.sku)}" onclick="unarchiveProduct('${escapeHtml(p.id)}')">Unarchive</button>`
+          : `<button class="secondary" data-testid="restock-btn-${escapeHtml(p.sku)}" onclick="restockProduct('${escapeHtml(p.id)}', 5)">+5 Stock</button> <button class="secondary" data-testid="archive-btn-${escapeHtml(p.sku)}" onclick="archiveProduct('${escapeHtml(p.id)}')">Archive</button>`;
+
+        return `
         <tr data-testid="catalog-row-${escapeHtml(p.sku)}">
           <td><code>${escapeHtml(p.sku)}</code></td>
           <td>${escapeHtml(p.name)}</td>
-          <td>${escapeHtml(p.category)}</td>
+          <td><div>${escapeHtml(p.category)}</div><div style="margin-top:4px;">${tagsHtml}</div></td>
           <td>${fmtEur(p.unitPriceHt)}</td>
-          <td>${p.bulkTierMinQuantity}+ @ ${fmtEur(p.bulkUnitPriceHt)} (-${p.bulkDiscountPercent}%)</td>
-          <td>${p.availableStock} / ${p.reservedStock} ${p.isLowStock ? '<span class="badge warn">Low</span>' : ''}</td>
-        </tr>`).join('');
+          <td>${tiers}</td>
+          <td>${p.availableStock} / ${p.reservedStock} ${stockBadge}</td>
+          <td>${archiveAction}</td>
+        </tr>`;
+      }).join('');
     }
+
+    function currentCatalogFilters() {
+      return {
+        category: document.getElementById('catalog-category-filter').value,
+        search: document.getElementById('catalog-search-input').value.trim(),
+        includeArchived: document.getElementById('catalog-include-archived').checked
+      };
+    }
+
+    async function refreshCatalogWithCurrentFilters() {
+      const f = currentCatalogFilters();
+      await loadCatalog(f.category, f.search, f.includeArchived);
+    }
+
+    window.restockProduct = async (id, qty) => {
+      const status = document.getElementById('product-status');
+      const res = await fetch(`/api/catalog/products/${id}/restock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId: id, quantityAdded: qty })
+      });
+      if (res.ok) {
+        const result = await res.json();
+        status.className = 'status-msg ok';
+        status.textContent = `Restocked ${result.product.sku} (+${qty}). Alerts triggered: ${result.refillAlertsTriggered}.`;
+        await Promise.all([refreshCatalogWithCurrentFilters(), loadDashboard()]);
+      }
+    };
+
+    window.archiveProduct = async (id) => {
+      const status = document.getElementById('product-status');
+      const res = await fetch(`/api/catalog/products/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        const archived = await res.json();
+        status.className = 'status-msg ok';
+        status.textContent = `Product ${archived.sku} archived.`;
+        await Promise.all([refreshCatalogWithCurrentFilters(), loadDashboard()]);
+      }
+    };
+
+    window.unarchiveProduct = async (id) => {
+      const status = document.getElementById('product-status');
+      const res = await fetch(`/api/catalog/products/${id}/unarchive`, { method: 'POST' });
+      if (res.ok) {
+        const restored = await res.json();
+        status.className = 'status-msg ok';
+        status.textContent = `Product ${restored.sku} unarchived.`;
+        await Promise.all([refreshCatalogWithCurrentFilters(), loadDashboard()]);
+      }
+    };
 
     async function loadCustomers(search = '') {
       const url = search ? `/api/customers?search=${encodeURIComponent(search)}` : '/api/customers';
@@ -514,8 +601,10 @@
       await Promise.all([loadDashboard(), loadOrdersAndFulfillment()]);
     };
 
-    document.getElementById('catalog-category-filter').addEventListener('change', (e) => loadCatalog(e.target.value));
-    document.getElementById('catalog-refresh-btn').addEventListener('click', () => loadCatalog(document.getElementById('catalog-category-filter').value));
+    document.getElementById('catalog-category-filter').addEventListener('change', () => refreshCatalogWithCurrentFilters());
+    document.getElementById('catalog-search-input').addEventListener('input', () => refreshCatalogWithCurrentFilters());
+    document.getElementById('catalog-include-archived').addEventListener('change', () => refreshCatalogWithCurrentFilters());
+    document.getElementById('catalog-refresh-btn').addEventListener('click', () => refreshCatalogWithCurrentFilters());
     document.getElementById('customer-search-btn').addEventListener('click', () => loadCustomers(document.getElementById('customer-search-input').value));
 
     document.getElementById('create-product-form').addEventListener('submit', async (e) => {

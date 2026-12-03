@@ -31,7 +31,9 @@ public class DevEnvironmentTests
         Assert.True(root.GetProperty("mockDataSeeded").GetBoolean());
 
         var summary = root.GetProperty("summary");
-        Assert.True(summary.GetProperty("products").GetInt32() >= 6);
+        Assert.True(summary.GetProperty("products").GetInt32() >= 7);
+        Assert.True(summary.GetProperty("categories").GetInt32() >= 6);
+        Assert.True(summary.GetProperty("productTags").GetInt32() >= 5);
         Assert.True(summary.GetProperty("customers").GetInt32() >= 3);
         Assert.True(summary.GetProperty("orders").GetInt32() >= 3);
         Assert.True(summary.GetProperty("invoices").GetInt32() >= 2);
@@ -48,8 +50,24 @@ public class DevEnvironmentTests
         var uiHtml = await uiRes.Content.ReadAsStringAsync();
         Assert.Contains("B-Lightful Hub — Dev Portal", uiHtml);
 
-        // 4. Swagger OpenAPI JSON is available in Development
+        // 4. Swagger OpenAPI JSON is available in Development and exposes Catalog/Customer/Ordering/GraphQL paths
         var swaggerRes = await client.GetAsync("/swagger/v1/swagger.json");
         Assert.Equal(HttpStatusCode.OK, swaggerRes.StatusCode);
+        var swaggerJson = await swaggerRes.Content.ReadAsStringAsync();
+        Assert.Contains("/api/catalog/categories", swaggerJson);
+        Assert.Contains("/api/catalog/tags", swaggerJson);
+        Assert.Contains("/api/catalog/graphql", swaggerJson);
+
+        // 5. Concurrent requests across Catalog, Customers, Ordering & Federated GraphQL succeed without SQLite contention
+        var concurrentTasks = Enumerable.Range(0, 8).SelectMany(_ => new[]
+        {
+            client.GetAsync("/api/catalog/products"),
+            client.GetAsync("/api/customers"),
+            client.GetAsync("/api/ordering/orders"),
+            client.PostAsJsonAsync("/graphql", new { query = "query { dashboard { totalProducts totalOrders } }" })
+        }).ToArray();
+
+        var responses = await Task.WhenAll(concurrentTasks);
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
     }
 }
