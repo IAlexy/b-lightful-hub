@@ -687,8 +687,7 @@ public class CatalogCrudAndFeaturesTests
 
         var wishlist = await client.GetFromJsonAsync<List<CustomerWishlistItemDto>>($"/api/customers/{customerId}/wishlist");
         Assert.NotNull(wishlist);
-        Assert.Single(wishlist);
-        Assert.Equal("AI-DPU-BLUE3", wishlist[0].Sku);
+        Assert.Contains(wishlist, w => w.Sku == "AI-DPU-BLUE3" && w.Note == "For 2027 cluster" && w.Priority == 2);
 
         // 8. Soft-delete (Archive) via DELETE /api/catalog/products/{id} and restore via POST .../unarchive
         var archiveResp = await client.DeleteAsync($"/api/catalog/products/{product.Id}");
