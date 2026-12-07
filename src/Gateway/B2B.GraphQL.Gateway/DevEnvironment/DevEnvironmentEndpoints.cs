@@ -12,6 +12,8 @@ public static class DevEnvironmentEndpoints
             summary = new
             {
                 products = seedSummary.ProductsCount,
+                categories = seedSummary.CategoriesCount,
+                productTags = seedSummary.ProductTagsCount,
                 customers = seedSummary.CustomersCount,
                 orders = seedSummary.OrdersCount,
                 invoices = seedSummary.InvoicesCount,

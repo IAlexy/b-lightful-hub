@@ -93,4 +93,42 @@ test.describe('B-Lightful Hub — Development Environment Interface (UI) Tests',
     await expect(page.getByTestId('graphql-result')).toContainText('"orders"');
     await expect(page.getByTestId('graphql-result')).toContainText('"errors": null');
   });
+
+  test('Catalog tab displays tags, out-of-stock status, and supports live search, restock & archive/unarchive', async ({ page }) => {
+    await page.goto('/dev-ui');
+
+    // Verify seeded tags and out-of-stock badge render in the Dev Portal
+    await expect(page.getByTestId('catalog-row-NVME-ARRAY-24TB')).toContainText('All-Flash');
+    await expect(page.getByTestId('catalog-row-OPTIC-QSFP-800G')).toContainText('Out of Stock');
+
+    // Create a dedicated product for UI restock + archive/unarchive lifecycle
+    const sku = `UI-LIFE-${Date.now()}`;
+    await page.getByTestId('product-sku-input').fill(sku);
+    await page.getByTestId('product-name-input').fill('Playwright Lifecycle Transceiver');
+    await page.getByTestId('product-category-input').fill('Networking');
+    await page.getByTestId('create-product-submit').click();
+    await expect(page.getByTestId('product-status')).toContainText(`Product ${sku} created.`);
+
+    // Filter with live search
+    await page.getByTestId('catalog-search-input').fill(sku);
+    await expect(page.getByTestId(`catalog-row-${sku}`)).toBeVisible();
+    await expect(page.getByTestId('catalog-row-SRV-RACK-42U')).toHaveCount(0);
+
+    // Restock +5 via row action
+    await page.getByTestId(`restock-btn-${sku}`).click();
+    await expect(page.getByTestId('product-status')).toContainText(`Restocked ${sku} (+5).`);
+
+    // Archive -> disappears when Include Archived is unchecked, reappears when checked
+    await page.getByTestId(`archive-btn-${sku}`).click();
+    await expect(page.getByTestId('product-status')).toContainText(`Product ${sku} archived.`);
+    await expect(page.getByTestId(`catalog-row-${sku}`)).toHaveCount(0);
+
+    await page.getByTestId('catalog-include-archived').check();
+    await expect(page.getByTestId(`catalog-row-${sku}`)).toContainText('Archived');
+
+    // Unarchive restores product
+    await page.getByTestId(`unarchive-btn-${sku}`).click();
+    await expect(page.getByTestId('product-status')).toContainText(`Product ${sku} unarchived.`);
+    await expect(page.getByTestId(`restock-btn-${sku}`)).toBeVisible();
+  });
 });
