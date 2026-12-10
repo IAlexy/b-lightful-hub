@@ -122,3 +122,22 @@ public sealed record OrderLineCancelledIntegrationEvent(
     OrderLineItemEventPayload ReleasedLine,
     Guid TenantId = default,
     Guid? TenantGroupId = null) : IIntegrationEvent;
+
+/// <summary>
+/// Published by Invoicing.Service whenever a partial or full payment is recorded on a B2B Invoice.
+/// Consumed by Ordering.Service to synchronize PaidAmountHt and PaymentStatus (Unpaid -> PartiallyPaid -> Paid),
+/// which automatically enforces B2B cancellation protection on paid/partially paid orders.
+/// </summary>
+public sealed record InvoicePaymentRecordedIntegrationEvent(
+    Guid EventId,
+    DateTime OccurredOnUtc,
+    Guid InvoiceId,
+    string InvoiceNumber,
+    Guid OrderId,
+    string OrderNumber,
+    decimal PaymentAmountHt,
+    decimal PaymentAmountTtc,
+    decimal TotalPaidHt,
+    bool IsFullyPaid,
+    Guid TenantId = default,
+    Guid? TenantGroupId = null) : IIntegrationEvent;

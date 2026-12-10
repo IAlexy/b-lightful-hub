@@ -80,7 +80,10 @@ public sealed class B2BFederatedGraphQLService(
           customerWishlist(customerId: ID!): [CustomerWishlistItem!]!
           orders: [FederatedOrderNode!]!
           orderById(id: ID!): FederatedOrderNode
-          invoices: [B2BInvoice!]!
+          invoices(status: String, overdueOnly: Boolean, search: String): [B2BInvoice!]!
+          invoiceById(id: ID!): B2BInvoice
+          creditNotes(invoiceId: ID): [CreditNote!]!
+          invoicingSummary: InvoicingSummary!
           shipments: [B2BShipment!]!
         }
 
@@ -101,6 +104,8 @@ public sealed class B2BFederatedGraphQLService(
           cancelOrder(orderId: ID!, reason: String): OrderCancellationResult!
           cancelOrderLine(orderId: ID!, lineId: ID!, reason: String): OrderCancellationResult!
           markInvoicePaid(invoiceId: ID!): B2BInvoice
+          recordInvoicePayment(invoiceId: ID!, amountTtc: Float!, paymentMethod: String, reference: String): B2BInvoice!
+          issueCreditNote(invoiceId: ID!, amountHt: Float!, reason: String!): CreditNote!
           advanceShipmentStatus(shipmentId: ID!): B2BShipment
         }
 
@@ -333,7 +338,33 @@ public sealed class B2BFederatedGraphQLService(
 
         if (ContainsRootField(queryText, "invoices"))
         {
-            data["invoices"] = await sender.SendQueryAsync<GetInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>(new GetInvoicesQuery(), ct);
+            data["invoices"] = await sender.SendQueryAsync<GetInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>(
+                new GetInvoicesQuery(
+                    Status: TryGetStringVar(vars, "status"),
+                    OverdueOnly: TryGetNullableBoolVar(vars, "overdueOnly"),
+                    Search: TryGetStringVar(vars, "search")), ct);
+        }
+
+        if (ContainsRootField(queryText, "invoiceById"))
+        {
+            var idStr = TryGetStringVar(vars, "id") ?? TryGetStringVar(vars, "invoiceId");
+            data["invoiceById"] = Guid.TryParse(idStr, out var iid)
+                ? await sender.SendQueryAsync<GetInvoiceByIdQuery, B2BInvoiceDto?>(new GetInvoiceByIdQuery(iid), ct)
+                : null;
+        }
+
+        if (ContainsRootField(queryText, "creditNotes"))
+        {
+            var invStr = TryGetStringVar(vars, "invoiceId");
+            Guid? invId = Guid.TryParse(invStr, out var parsed) ? parsed : null;
+            data["creditNotes"] = await sender.SendQueryAsync<GetCreditNotesQuery, IReadOnlyList<CreditNoteDto>>(
+                new GetCreditNotesQuery(invId), ct);
+        }
+
+        if (ContainsRootField(queryText, "invoicingSummary"))
+        {
+            data["invoicingSummary"] = await sender.SendQueryAsync<GetInvoicingSummaryQuery, InvoicingSummaryDto>(
+                new GetInvoicingSummaryQuery(), ct);
         }
 
         if (ContainsRootField(queryText, "shipments"))
@@ -496,6 +527,27 @@ public sealed class B2BFederatedGraphQLService(
                 data["markInvoicePaid"] = await sender.SendCommandAsync<MarkInvoicePaidCommand, B2BInvoiceDto?>(
                     new MarkInvoicePaidCommand(invoiceId), ct);
             }
+        }
+
+        if (ContainsRootField(mutationText, "recordInvoicePayment"))
+        {
+            EnsureRole("recordInvoicePayment", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin);
+            var invoiceId = ParseRequiredGuid(vars, "invoiceId", "id", "recordInvoicePayment");
+            var amountTtc = TryGetDecimalVar(vars, "amountTtc", 0m);
+            var method = TryGetStringVar(vars, "paymentMethod") ?? "BankTransfer";
+            var reference = TryGetStringVar(vars, "reference");
+            data["recordInvoicePayment"] = await sender.SendCommandAsync<RecordInvoicePaymentCommand, B2BInvoiceDto>(
+                new RecordInvoicePaymentCommand(invoiceId, amountTtc, method, reference), ct);
+        }
+
+        if (ContainsRootField(mutationText, "issueCreditNote"))
+        {
+            EnsureRole("issueCreditNote", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin);
+            var invoiceId = ParseRequiredGuid(vars, "invoiceId", "id", "issueCreditNote");
+            var amountHt = TryGetDecimalVar(vars, "amountHt", 0m);
+            var reason = TryGetStringVar(vars, "reason") ?? string.Empty;
+            data["issueCreditNote"] = await sender.SendCommandAsync<IssueCreditNoteCommand, CreditNoteDto>(
+                new IssueCreditNoteCommand(invoiceId, amountHt, reason), ct);
         }
 
         if (ContainsRootField(mutationText, "advanceShipmentStatus"))

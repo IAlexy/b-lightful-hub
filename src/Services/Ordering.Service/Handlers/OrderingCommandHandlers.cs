@@ -171,3 +171,33 @@ public sealed class RecordOrderPaymentCommandHandler(
     public Task<PurchaseOrderDto> HandleAsync(RecordOrderPaymentCommand command, CancellationToken ct = default) =>
         cancellationService.RecordOrderPaymentAsync(command.OrderId, command.AmountPaidHt, ct);
 }
+
+/// <summary>
+/// Saga consumer: synchronizes order PaidAmountHt and PaymentStatus whenever Invoicing.Service records a payment.
+/// </summary>
+public sealed class InvoicePaymentRecordedOrderHandler(
+    OrderingDbContext dbContext,
+    IOrderCancellationService cancellationService) : IIntegrationEventHandler<InvoicePaymentRecordedIntegrationEvent>
+{
+    public async Task HandleAsync(InvoicePaymentRecordedIntegrationEvent integrationEvent, CancellationToken ct = default)
+    {
+        if (integrationEvent.PaymentAmountHt <= 0m)
+        {
+            return;
+        }
+
+        var orderExists = await dbContext.Orders
+            .AsNoTracking()
+            .AnyAsync(o => o.Id == integrationEvent.OrderId && o.Status != PurchaseOrderStatus.Cancelled.ToString(), ct);
+
+        if (!orderExists)
+        {
+            return;
+        }
+
+        await cancellationService.RecordOrderPaymentAsync(
+            integrationEvent.OrderId,
+            integrationEvent.PaymentAmountHt,
+            ct);
+    }
+}
