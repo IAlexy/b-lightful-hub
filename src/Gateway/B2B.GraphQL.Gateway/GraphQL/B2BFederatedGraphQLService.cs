@@ -3,9 +3,13 @@ namespace B2B.GraphQL.Gateway.GraphQL;
 using System.Text.Json;
 using B2B.BuildingBlocks.Cqrs;
 using Catalog.Service;
+using Catalog.Service.GraphQL;
+using Customer.Service;
+using Customer.Service.GraphQL;
 using Delivery.Service;
 using Invoicing.Service;
 using Ordering.Service;
+using Ordering.Service.GraphQL;
 
 public sealed record GraphQLRequest(
     string Query,
@@ -24,6 +28,8 @@ public sealed record GraphQLResponse(
 public sealed record FederatedOrderNode(
     Guid Id,
     string OrderNumber,
+    Guid CustomerId,
+    CustomerDto Customer,
     string BuyerCompanyName,
     string BuyerVatNumber,
     int PaymentTermsDays,
@@ -54,8 +60,19 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         type Query {
           dashboard: B2BDashboardMetrics!
-          catalog(category: String): [CatalogProduct!]!
-          productBySku(sku: String!): CatalogProduct
+          catalog(category: String, search: String, tag: String, lowStockOnly: Boolean, inStockOnly: Boolean, includeArchived: Boolean = false): [CatalogProduct!]!
+          productById(id: ID!, includeArchived: Boolean = true): CatalogProduct
+          productBySku(sku: String!, includeArchived: Boolean = false): CatalogProduct
+          validateProductAvailability(sku: String!, requestedQuantity: Int!): ProductAvailabilityCheck!
+          catalogCategories(search: String): [CatalogCategory!]!
+          productTags(search: String): [ProductTag!]!
+          customers(search: String, tag: String): [B2BCustomer!]!
+          customerById(id: ID!): B2BCustomer
+          customerOrders(customerId: ID!): [PurchaseOrder!]!
+          customerInvoices(customerId: ID!): [B2BInvoice!]!
+          customerDeliveries(customerId: ID!): [B2BShipment!]!
+          customerFavoriteProducts(customerId: ID!): [CustomerFavoriteProduct!]!
+          customerWishlist(customerId: ID!): [CustomerWishlistItem!]!
           orders: [FederatedOrderNode!]!
           orderById(id: ID!): FederatedOrderNode
           invoices: [B2BInvoice!]!
@@ -63,8 +80,21 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
         }
 
         type Mutation {
-          createCatalogProduct(sku: String!, name: String!, category: String!, unitPriceHt: Float!, bulkTierMinQuantity: Int!, bulkUnitPriceHt: Float!, initialStock: Int!, unitWeightKg: Float!): CatalogProduct!
+          createCatalogProduct(sku: String!, name: String!, category: String!, unitPriceHt: Float!, bulkTierMinQuantity: Int!, bulkUnitPriceHt: Float!, initialStock: Int!, unitWeightKg: Float!, description: String, volumePriceTiers: [VolumePriceTierInput!], tagIds: [ID!], tags: [ProductTagInput!]): CatalogProduct!
+          archiveCatalogProduct(productId: ID!): CatalogProduct!
+          unarchiveCatalogProduct(productId: ID!): CatalogProduct!
+          restockCatalogProduct(productId: ID!, quantityAdded: Int!): RestockResult!
+          subscribeStockRefillAlert(productId: ID!, email: String!, customerId: ID): StockRefillAlert!
+          createCustomer(name: String!, sirenSiret: String!, invoicingAddress: String!, deliveryAddress: String, useInvoicingAddressForDelivery: Boolean = false, contactEmail: String, tags: [CustomTagInput!]): B2BCustomer!
+          updateCustomer(customerId: ID!, name: String!, sirenSiret: String!, invoicingAddress: String!, deliveryAddress: String, useInvoicingAddressForDelivery: Boolean = false, contactEmail: String, tags: [CustomTagInput!]): B2BCustomer!
+          deleteCustomer(customerId: ID!): Boolean!
+          addFavoriteProduct(customerId: ID!, productId: ID!): CustomerFavoriteProduct!
+          removeFavoriteProduct(customerId: ID!, productId: ID!): Boolean!
+          addToWishlist(customerId: ID!, productId: ID!, note: String, priority: Int = 3): CustomerWishlistItem!
+          removeFromWishlist(customerId: ID!, productId: ID!): Boolean!
           createPurchaseOrder(buyerCompanyName: String!, buyerVatNumber: String!, paymentTermsDays: Int!, shippingDestination: String!): FederatedOrderNode!
+          cancelOrder(orderId: ID!, reason: String): OrderCancellationResult!
+          cancelOrderLine(orderId: ID!, lineId: ID!, reason: String): OrderCancellationResult!
           markInvoicePaid(invoiceId: ID!): B2BInvoice
           advanceShipmentStatus(shipmentId: ID!): B2BShipment
         }
@@ -146,9 +176,22 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(queryText, "catalog"))
         {
-            var category = TryGetStringVar(vars, "category");
             data["catalog"] = await sender.SendQueryAsync<GetCatalogProductsQuery, IReadOnlyList<CatalogProductDto>>(
-                new GetCatalogProductsQuery(category), ct);
+                new GetCatalogProductsQuery(
+                    Category: TryGetStringVar(vars, "category"),
+                    Search: TryGetStringVar(vars, "search"),
+                    Tag: TryGetStringVar(vars, "tag"),
+                    LowStockOnly: TryGetNullableBoolVar(vars, "lowStockOnly"),
+                    InStockOnly: TryGetNullableBoolVar(vars, "inStockOnly"),
+                    IncludeArchived: vars.TryGetValue("includeArchived", out var incEl) && incEl.ValueKind == JsonValueKind.True), ct);
+        }
+
+        if (ContainsRootField(queryText, "productById"))
+        {
+            var idStr = TryGetStringVar(vars, "id") ?? TryGetStringVar(vars, "productId");
+            data["productById"] = Guid.TryParse(idStr, out var pid)
+                ? await sender.SendQueryAsync<GetCatalogProductByIdQuery, CatalogProductDto?>(new GetCatalogProductByIdQuery(pid), ct)
+                : null;
         }
 
         if (ContainsRootField(queryText, "productBySku"))
@@ -158,9 +201,102 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
                 new GetCatalogProductBySkuQuery(sku), ct);
         }
 
+        if (ContainsRootField(queryText, "validateProductAvailability"))
+        {
+            var sku = TryGetStringVar(vars, "sku") ?? string.Empty;
+            var qty = TryGetIntVar(vars, "requestedQuantity", 1);
+            data["validateProductAvailability"] = await sender.SendQueryAsync<ValidateProductAvailabilityQuery, ProductAvailabilityCheckDto>(
+                new ValidateProductAvailabilityQuery(sku, qty), ct);
+        }
+
+        if (ContainsRootField(queryText, "catalogCategories"))
+        {
+            data["catalogCategories"] = await sender.SendQueryAsync<GetCatalogCategoriesQuery, IReadOnlyList<CatalogCategoryDto>>(
+                new GetCatalogCategoriesQuery(TryGetStringVar(vars, "search")), ct);
+        }
+
+        if (ContainsRootField(queryText, "productTags"))
+        {
+            data["productTags"] = await sender.SendQueryAsync<GetProductTagsQuery, IReadOnlyList<ProductTagDto>>(
+                new GetProductTagsQuery(TryGetStringVar(vars, "search")), ct);
+        }
+
+        if (ContainsRootField(queryText, "customers"))
+        {
+            var search = TryGetStringVar(vars, "search");
+            var tag = TryGetStringVar(vars, "tag");
+            data["customers"] = await sender.SendQueryAsync<GetB2BCustomersQuery, IReadOnlyList<B2BCustomerDto>>(
+                new GetB2BCustomersQuery(search, tag), ct);
+        }
+
+        if (ContainsRootField(queryText, "customerById"))
+        {
+            var idStr = TryGetStringVar(vars, "id") ?? TryGetStringVar(vars, "customerId");
+            data["customerById"] = Guid.TryParse(idStr, out var cid)
+                ? await sender.SendQueryAsync<GetB2BCustomerByIdQuery, B2BCustomerDto?>(new GetB2BCustomerByIdQuery(cid), ct)
+                : null;
+        }
+
+        if (ContainsRootField(queryText, "customerOrders"))
+        {
+            var idStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(idStr, out var cid))
+            {
+                throw new ArgumentException("Valid customerId variable is required for customerOrders.");
+            }
+            data["customerOrders"] = await sender.SendQueryAsync<GetCustomerOrdersQuery, IReadOnlyList<PurchaseOrderDto>>(
+                new GetCustomerOrdersQuery(cid), ct);
+        }
+
+        if (ContainsRootField(queryText, "customerInvoices"))
+        {
+            var idStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(idStr, out var cid))
+            {
+                throw new ArgumentException("Valid customerId variable is required for customerInvoices.");
+            }
+            data["customerInvoices"] = await sender.SendQueryAsync<GetCustomerInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>(
+                new GetCustomerInvoicesQuery(cid), ct);
+        }
+
+        if (ContainsRootField(queryText, "customerDeliveries"))
+        {
+            var idStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(idStr, out var cid))
+            {
+                throw new ArgumentException("Valid customerId variable is required for customerDeliveries.");
+            }
+            data["customerDeliveries"] = await sender.SendQueryAsync<GetCustomerDeliveriesQuery, IReadOnlyList<B2BShipmentDto>>(
+                new GetCustomerDeliveriesQuery(cid), ct);
+        }
+
+        if (ContainsRootField(queryText, "customerFavoriteProducts"))
+        {
+            var idStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(idStr, out var cid))
+            {
+                throw new ArgumentException("Valid customerId variable is required for customerFavoriteProducts.");
+            }
+            data["customerFavoriteProducts"] = await sender.SendQueryAsync<GetCustomerFavoriteProductsQuery, IReadOnlyList<CustomerFavoriteProductDto>>(
+                new GetCustomerFavoriteProductsQuery(cid), ct);
+        }
+
+        if (ContainsRootField(queryText, "customerWishlist"))
+        {
+            var idStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(idStr, out var cid))
+            {
+                throw new ArgumentException("Valid customerId variable is required for customerWishlist.");
+            }
+            data["customerWishlist"] = await sender.SendQueryAsync<GetCustomerWishlistQuery, IReadOnlyList<CustomerWishlistItemDto>>(
+                new GetCustomerWishlistQuery(cid), ct);
+        }
+
         if (ContainsRootField(queryText, "orders"))
         {
-            var orders = await sender.SendQueryAsync<GetPurchaseOrdersQuery, IReadOnlyList<PurchaseOrderDto>>(new GetPurchaseOrdersQuery(), ct);
+            var buyerVat = TryGetStringVar(vars, "buyerVatNumber");
+            var orders = await sender.SendQueryAsync<GetPurchaseOrdersQuery, IReadOnlyList<PurchaseOrderDto>>(
+                new GetPurchaseOrdersQuery(buyerVat), ct);
             var federated = new List<FederatedOrderNode>(orders.Count);
 
             foreach (var order in orders)
@@ -220,12 +356,69 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
                 BulkTierMinQuantity: TryGetIntVar(vars, "bulkTierMinQuantity", 5),
                 BulkUnitPriceHt: TryGetDecimalVar(vars, "bulkUnitPriceHt", 850m),
                 InitialStock: TryGetIntVar(vars, "initialStock", 25),
-                UnitWeightKg: TryGetDoubleVar(vars, "unitWeightKg", 10.0));
+                UnitWeightKg: TryGetDoubleVar(vars, "unitWeightKg", 10.0),
+                Description: TryGetStringVar(vars, "description"),
+                VolumePriceTiers: CatalogGraphQLResolver.ParseVolumeTiers(vars, "volumePriceTiers"),
+                TagIds: CatalogGraphQLResolver.ParseGuidList(vars, "tagIds"),
+                Tags: CatalogGraphQLResolver.ParseProductTags(vars));
 
             data["createCatalogProduct"] = await sender.SendCommandAsync<CreateCatalogProductCommand, CatalogProductDto>(cmd, ct);
         }
 
-        if (ContainsRootField(mutationText, "createPurchaseOrder"))
+        await ExecuteCatalogAndWishlistMutationsAsync(mutationText, vars, data, ct);
+
+        if (ContainsRootField(mutationText, "createCustomer"))
+        {
+            var cmd = new CreateB2BCustomerCommand(
+                Name: TryGetStringVar(vars, "name") ?? string.Empty,
+                SirenSiret: TryGetStringVar(vars, "sirenSiret") ?? string.Empty,
+                InvoicingAddress: TryGetStringVar(vars, "invoicingAddress") ?? string.Empty,
+                DeliveryAddress: TryGetStringVar(vars, "deliveryAddress"),
+                UseInvoicingAddressForDelivery: vars.TryGetValue("useInvoicingAddressForDelivery", out var bEl) && bEl.ValueKind == JsonValueKind.True,
+                ContactEmail: TryGetStringVar(vars, "contactEmail"),
+                PhoneNumber: TryGetStringVar(vars, "phoneNumber"),
+                TagIds: CustomerGraphQLResolver.ParseGuidList(vars, "tagIds"),
+                Tags: CustomerGraphQLResolver.ParseTags(vars));
+
+            data["createCustomer"] = await sender.SendCommandAsync<CreateB2BCustomerCommand, B2BCustomerDto>(cmd, ct);
+        }
+
+        if (ContainsRootField(mutationText, "updateCustomer"))
+        {
+            var cidStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(cidStr, out var cid))
+            {
+                throw new ArgumentException("Valid customerId variable is required for updateCustomer.");
+            }
+
+            var cmd = new UpdateB2BCustomerCommand(
+                CustomerId: cid,
+                Name: TryGetStringVar(vars, "name") ?? string.Empty,
+                SirenSiret: TryGetStringVar(vars, "sirenSiret") ?? string.Empty,
+                InvoicingAddress: TryGetStringVar(vars, "invoicingAddress") ?? string.Empty,
+                DeliveryAddress: TryGetStringVar(vars, "deliveryAddress"),
+                UseInvoicingAddressForDelivery: vars.TryGetValue("useInvoicingAddressForDelivery", out var bEl) && bEl.ValueKind == JsonValueKind.True,
+                ContactEmail: TryGetStringVar(vars, "contactEmail"),
+                PhoneNumber: TryGetStringVar(vars, "phoneNumber"),
+                TagIds: CustomerGraphQLResolver.ParseGuidList(vars, "tagIds"),
+                Tags: CustomerGraphQLResolver.ParseTags(vars));
+
+            data["updateCustomer"] = await sender.SendCommandAsync<UpdateB2BCustomerCommand, B2BCustomerDto>(cmd, ct);
+        }
+
+        if (ContainsRootField(mutationText, "deleteCustomer"))
+        {
+            var cidStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(cidStr, out var cid))
+            {
+                throw new ArgumentException("Valid customerId variable is required for deleteCustomer.");
+            }
+
+            data["deleteCustomer"] = await sender.SendCommandAsync<DeleteB2BCustomerCommand, bool>(
+                new DeleteB2BCustomerCommand(cid), ct);
+        }
+
+        if (ContainsRootField(mutationText, "createPurchaseOrder") || ContainsRootField(mutationText, "createOrder"))
         {
             var items = ParseOrderLineRequests(vars);
             var cmd = new CreatePurchaseOrderCommand(
@@ -234,10 +427,47 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
                 PaymentTermsDays: TryGetIntVar(vars, "paymentTermsDays", 30),
                 ShippingDestination: TryGetStringVar(vars, "shippingDestination") ?? "Lyon Hub Logistique, France",
                 Items: items,
-                AutoConfirm: true);
+                AutoConfirm: true,
+                ContactEmail: TryGetStringVar(vars, "contactEmail"));
 
             var createdOrder = await sender.SendCommandAsync<CreatePurchaseOrderCommand, PurchaseOrderDto>(cmd, ct);
-            data["createPurchaseOrder"] = await StitchOrderNodeAsync(createdOrder, ct);
+            var stitched = await StitchOrderNodeAsync(createdOrder, ct);
+
+            if (ContainsRootField(mutationText, "createOrder"))
+            {
+                data["createOrder"] = stitched;
+            }
+            if (ContainsRootField(mutationText, "createPurchaseOrder"))
+            {
+                data["createPurchaseOrder"] = stitched;
+            }
+        }
+
+        if (ContainsRootField(mutationText, "cancelOrder"))
+        {
+            var orderIdStr = TryGetStringVar(vars, "orderId") ?? TryGetStringVar(vars, "id");
+            if (!Guid.TryParse(orderIdStr, out var orderId))
+            {
+                throw new ArgumentException("Valid orderId variable is required for cancelOrder.");
+            }
+
+            var reason = TryGetStringVar(vars, "reason");
+            data["cancelOrder"] = await sender.SendCommandAsync<CancelPurchaseOrderCommand, OrderCancellationResultDto>(
+                new CancelPurchaseOrderCommand(orderId, reason), ct);
+        }
+
+        if (ContainsRootField(mutationText, "cancelOrderLine"))
+        {
+            var orderIdStr = TryGetStringVar(vars, "orderId");
+            var lineIdStr = TryGetStringVar(vars, "lineId") ?? TryGetStringVar(vars, "orderLineId");
+            if (!Guid.TryParse(orderIdStr, out var orderId) || !Guid.TryParse(lineIdStr, out var lineId))
+            {
+                throw new ArgumentException("Valid orderId and lineId variables are required for cancelOrderLine.");
+            }
+
+            var reason = TryGetStringVar(vars, "reason");
+            data["cancelOrderLine"] = await sender.SendCommandAsync<CancelOrderLineCommand, OrderCancellationResultDto>(
+                new CancelOrderLineCommand(orderId, lineId, reason), ct);
         }
 
         if (ContainsRootField(mutationText, "markInvoicePaid"))
@@ -268,6 +498,95 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
         return new GraphQLResponse(data);
     }
 
+    private async Task ExecuteCatalogAndWishlistMutationsAsync(
+        string mutationText,
+        Dictionary<string, JsonElement> vars,
+        Dictionary<string, object?> data,
+        CancellationToken ct)
+    {
+        if (ContainsRootField(mutationText, "archiveCatalogProduct"))
+        {
+            var pid = ParseRequiredGuid(vars, "productId", "id", "archiveCatalogProduct");
+            data["archiveCatalogProduct"] = await sender.SendCommandAsync<ArchiveCatalogProductCommand, CatalogProductDto>(
+                new ArchiveCatalogProductCommand(pid), ct);
+        }
+
+        if (ContainsRootField(mutationText, "unarchiveCatalogProduct"))
+        {
+            var pid = ParseRequiredGuid(vars, "productId", "id", "unarchiveCatalogProduct");
+            data["unarchiveCatalogProduct"] = await sender.SendCommandAsync<UnarchiveCatalogProductCommand, CatalogProductDto>(
+                new UnarchiveCatalogProductCommand(pid), ct);
+        }
+
+        if (ContainsRootField(mutationText, "restockCatalogProduct"))
+        {
+            var pid = ParseRequiredGuid(vars, "productId", "id", "restockCatalogProduct");
+            var qty = TryGetIntVar(vars, "quantityAdded", 0);
+            data["restockCatalogProduct"] = await sender.SendCommandAsync<RestockCatalogProductCommand, RestockResultDto>(
+                new RestockCatalogProductCommand(pid, qty), ct);
+        }
+
+        if (ContainsRootField(mutationText, "subscribeStockRefillAlert"))
+        {
+            var pid = ParseRequiredGuid(vars, "productId", "id", "subscribeStockRefillAlert");
+            var email = TryGetStringVar(vars, "email") ?? string.Empty;
+            var cidStr = TryGetStringVar(vars, "customerId");
+            Guid? cid = Guid.TryParse(cidStr, out var parsedCid) ? parsedCid : null;
+            data["subscribeStockRefillAlert"] = await sender.SendCommandAsync<SubscribeStockRefillAlertCommand, StockRefillAlertDto>(
+                new SubscribeStockRefillAlertCommand(pid, email, cid), ct);
+        }
+
+        if (ContainsRootField(mutationText, "addFavoriteProduct"))
+        {
+            var cid = ParseRequiredGuid(vars, "customerId", "id", "addFavoriteProduct");
+            var pid = ParseRequiredGuid(vars, "productId", "productId", "addFavoriteProduct");
+            data["addFavoriteProduct"] = await sender.SendCommandAsync<AddManualFavoriteProductCommand, CustomerFavoriteProductDto>(
+                new AddManualFavoriteProductCommand(cid, pid), ct);
+        }
+
+        if (ContainsRootField(mutationText, "removeFavoriteProduct"))
+        {
+            var cid = ParseRequiredGuid(vars, "customerId", "id", "removeFavoriteProduct");
+            var pid = ParseRequiredGuid(vars, "productId", "productId", "removeFavoriteProduct");
+            data["removeFavoriteProduct"] = await sender.SendCommandAsync<RemoveManualFavoriteProductCommand, bool>(
+                new RemoveManualFavoriteProductCommand(cid, pid), ct);
+        }
+
+        if (ContainsRootField(mutationText, "addToWishlist"))
+        {
+            var cid = ParseRequiredGuid(vars, "customerId", "id", "addToWishlist");
+            var pid = ParseRequiredGuid(vars, "productId", "productId", "addToWishlist");
+            var note = TryGetStringVar(vars, "note");
+            var priority = TryGetIntVar(vars, "priority", 3);
+            data["addToWishlist"] = await sender.SendCommandAsync<AddProductToWishlistCommand, CustomerWishlistItemDto>(
+                new AddProductToWishlistCommand(cid, pid, note, priority), ct);
+        }
+
+        if (ContainsRootField(mutationText, "removeFromWishlist"))
+        {
+            var cid = ParseRequiredGuid(vars, "customerId", "id", "removeFromWishlist");
+            var pid = ParseRequiredGuid(vars, "productId", "productId", "removeFromWishlist");
+            data["removeFromWishlist"] = await sender.SendCommandAsync<RemoveProductFromWishlistCommand, bool>(
+                new RemoveProductFromWishlistCommand(cid, pid), ct);
+        }
+    }
+
+    private static Guid ParseRequiredGuid(Dictionary<string, JsonElement> vars, string primaryKey, string fallbackKey, string operationName)
+    {
+        var raw = TryGetStringVar(vars, primaryKey) ?? TryGetStringVar(vars, fallbackKey);
+        if (!Guid.TryParse(raw, out var parsed))
+        {
+            throw new ArgumentException($"Valid {primaryKey} variable is required for {operationName}.");
+        }
+
+        return parsed;
+    }
+
+    private static bool? TryGetNullableBoolVar(Dictionary<string, JsonElement> vars, string key) =>
+        vars.TryGetValue(key, out var el) && (el.ValueKind == JsonValueKind.True || el.ValueKind == JsonValueKind.False)
+            ? el.GetBoolean()
+            : null;
+
     private async Task<FederatedOrderNode> StitchOrderNodeAsync(PurchaseOrderDto order, CancellationToken ct)
     {
         var invoice = await sender.SendQueryAsync<GetInvoiceByOrderIdQuery, B2BInvoiceDto?>(
@@ -278,6 +597,8 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
         return new FederatedOrderNode(
             order.Id,
             order.OrderNumber,
+            order.CustomerId,
+            order.Customer,
             order.BuyerCompanyName,
             order.BuyerVatNumber,
             order.PaymentTermsDays,

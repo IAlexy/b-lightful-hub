@@ -5,6 +5,7 @@ using B2B.BuildingBlocks.Cqrs;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Ordering.Service.GraphQL;
 using Ordering.Service.Mapping;
 using Ordering.Service.Persistence;
 
@@ -34,8 +35,10 @@ public static class OrderingServiceRegistration
         keepAliveConnection.Open();
         services.AddSingleton(keepAliveConnection);
 
+        // Pass connString (not the shared keepAliveConnection) so concurrent requests each get
+        // an isolated SqliteConnection backed by the same shared-cache in-memory database.
         services.AddDbContext<OrderingDbContext>(options =>
-            options.UseSqlite(keepAliveConnection),
+            options.UseSqlite(connString),
             contextLifetime: ServiceLifetime.Transient,
             optionsLifetime: ServiceLifetime.Singleton);
 
@@ -46,10 +49,15 @@ public static class OrderingServiceRegistration
             db.Database.EnsureCreated();
         }
 
-        // Register CQRS Command & Query Handlers
+        // Register Order Cancellation Service & CQRS Command/Query Handlers + Ordering GraphQL Subgraph Resolver
+        services.AddTransient<IOrderCancellationService, OrderCancellationService>();
         services.AddTransient<ICommandHandler<CreatePurchaseOrderCommand, PurchaseOrderDto>, CreatePurchaseOrderCommandHandler>();
+        services.AddTransient<ICommandHandler<CancelPurchaseOrderCommand, OrderCancellationResultDto>, CancelPurchaseOrderCommandHandler>();
+        services.AddTransient<ICommandHandler<CancelOrderLineCommand, OrderCancellationResultDto>, CancelOrderLineCommandHandler>();
+        services.AddTransient<ICommandHandler<RecordOrderPaymentCommand, PurchaseOrderDto>, RecordOrderPaymentCommandHandler>();
         services.AddTransient<IQueryHandler<GetPurchaseOrdersQuery, IReadOnlyList<PurchaseOrderDto>>, GetPurchaseOrdersQueryHandler>();
         services.AddTransient<IQueryHandler<GetPurchaseOrderByIdQuery, PurchaseOrderDto?>, GetPurchaseOrderByIdQueryHandler>();
+        services.AddTransient<OrderingGraphQLResolver>();
 
         return services;
     }
