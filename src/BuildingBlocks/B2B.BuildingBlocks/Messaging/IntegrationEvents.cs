@@ -1,12 +1,15 @@
 namespace B2B.BuildingBlocks.Messaging;
 
 using System.Collections.Concurrent;
+using B2B.BuildingBlocks.Security;
 using Microsoft.Extensions.DependencyInjection;
 
 public interface IIntegrationEvent
 {
     Guid EventId { get; }
     DateTime OccurredOnUtc { get; }
+    Guid TenantId { get; }
+    Guid? TenantGroupId { get; }
 }
 
 public interface IIntegrationEventHandler<in TEvent>
@@ -34,6 +37,24 @@ public sealed class InMemoryEventBus(IServiceProvider serviceProvider) : IEventB
     {
         ArgumentNullException.ThrowIfNull(integrationEvent);
         _published.Enqueue(integrationEvent);
+
+        var tenantContext = serviceProvider.GetService<ITenantContext>();
+        var targetTenantId = integrationEvent.TenantId == Guid.Empty
+            ? tenantContext?.TenantId ?? TenantDefaults.DefaultTenantId
+            : integrationEvent.TenantId;
+
+        var targetTenantGroupId = integrationEvent.TenantGroupId ?? tenantContext?.TenantGroupId;
+
+        using var tenantScope = tenantContext?.BeginScope(
+            tenantId: targetTenantId,
+            tenantSlug: tenantContext.TenantSlug,
+            userId: tenantContext.UserId,
+            userEmail: tenantContext.UserEmail,
+            role: tenantContext.Role,
+            customerId: tenantContext.CustomerId,
+            isAuthenticated: tenantContext.IsAuthenticated,
+            tenantGroupId: targetTenantGroupId,
+            tenantGroupSlug: tenantContext.TenantGroupSlug);
 
         var handlers = serviceProvider.GetServices<IIntegrationEventHandler<TEvent>>();
         foreach (var handler in handlers)
@@ -67,7 +88,9 @@ public sealed record OrderConfirmedIntegrationEvent(
     int PaymentTermsDays,
     string ShippingDestination,
     decimal TotalAmountHt,
-    IReadOnlyList<OrderLineItemEventPayload> Lines) : IIntegrationEvent;
+    IReadOnlyList<OrderLineItemEventPayload> Lines,
+    Guid TenantId = default,
+    Guid? TenantGroupId = null) : IIntegrationEvent;
 
 /// <summary>
 /// Published by Ordering.Service when a confirmed B2B Purchase Order is cancelled.
@@ -80,7 +103,9 @@ public sealed record OrderCancelledIntegrationEvent(
     Guid OrderId,
     string OrderNumber,
     string Reason,
-    IReadOnlyList<OrderLineItemEventPayload> ReleasedLines) : IIntegrationEvent;
+    IReadOnlyList<OrderLineItemEventPayload> ReleasedLines,
+    Guid TenantId = default,
+    Guid? TenantGroupId = null) : IIntegrationEvent;
 
 /// <summary>
 /// Published by Ordering.Service when a single OrderLine is cancelled on a confirmed B2B Purchase Order.
@@ -94,4 +119,6 @@ public sealed record OrderLineCancelledIntegrationEvent(
     string OrderNumber,
     Guid OrderLineId,
     string Reason,
-    OrderLineItemEventPayload ReleasedLine) : IIntegrationEvent;
+    OrderLineItemEventPayload ReleasedLine,
+    Guid TenantId = default,
+    Guid? TenantGroupId = null) : IIntegrationEvent;

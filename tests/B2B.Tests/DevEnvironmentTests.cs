@@ -38,6 +38,8 @@ public class DevEnvironmentTests
         Assert.True(summary.GetProperty("orders").GetInt32() >= 3);
         Assert.True(summary.GetProperty("invoices").GetInt32() >= 2);
         Assert.True(summary.GetProperty("shipments").GetInt32() >= 2);
+        Assert.True(summary.GetProperty("tenants").GetInt32() >= 2);
+        Assert.True(summary.GetProperty("users").GetInt32() >= 4);
 
         // 2. Root redirects to /dev-ui in Development
         var rootRes = await client.GetAsync("/");
@@ -57,8 +59,11 @@ public class DevEnvironmentTests
         Assert.Contains("/api/catalog/categories", swaggerJson);
         Assert.Contains("/api/catalog/tags", swaggerJson);
         Assert.Contains("/api/catalog/graphql", swaggerJson);
+        Assert.Contains("/api/auth/login", swaggerJson);
+        Assert.Contains("/api/auth/google", swaggerJson);
 
-        // 5. Concurrent requests across Catalog, Customers, Ordering & Federated GraphQL succeed without SQLite contention
+        // 5. Concurrent authenticated requests across Catalog, Customers, Ordering & Federated GraphQL succeed without SQLite contention
+        await client.AuthenticateAsDefaultAdminAsync();
         var concurrentTasks = Enumerable.Range(0, 8).SelectMany(_ => new[]
         {
             client.GetAsync("/api/catalog/products"),

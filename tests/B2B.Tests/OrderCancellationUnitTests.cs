@@ -280,6 +280,7 @@ public class OrderCancellationUnitTests : IClassFixture<WebApplicationFactory<Pr
 
         // 3. HTTP DELETE endpoint tests (404 NotFound on unknown ID, 200 OK on valid, 409 Conflict on already cancelled)
         using var client = _factory.CreateClient();
+        await client.AuthenticateAsDefaultAdminAsync();
         var notFoundDel = await client.DeleteAsync($"/api/ordering/orders/{Guid.NewGuid()}");
         Assert.Equal(HttpStatusCode.NotFound, notFoundDel.StatusCode);
 

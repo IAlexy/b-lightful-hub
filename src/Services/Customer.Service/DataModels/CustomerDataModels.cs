@@ -15,6 +15,7 @@ public sealed class CustomerDomainException(string errorCode, string message) : 
 public class CustomTagDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Value { get; set; }
     public string Color { get; set; } = "#7C3AED";
@@ -38,6 +39,7 @@ public class CustomerTagAssignmentDataModel
 public class CustomerAccountDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string SirenSiret { get; set; } = string.Empty;
     public string InvoicingAddress { get; set; } = string.Empty;

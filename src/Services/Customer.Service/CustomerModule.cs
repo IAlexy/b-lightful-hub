@@ -2,6 +2,7 @@ namespace Customer.Service;
 
 using AutoMapper;
 using B2B.BuildingBlocks.Cqrs;
+using B2B.BuildingBlocks.Security;
 using Customer.Service.GraphQL;
 using Customer.Service.Handlers;
 using Customer.Service.Mapping;
@@ -12,6 +13,7 @@ using Invoicing.Service;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ordering.Service;
 
 public static class CustomerServiceRegistration
@@ -20,6 +22,8 @@ public static class CustomerServiceRegistration
         this IServiceCollection services,
         string? sqliteConnectionString = null)
     {
+        services.TryAddSingleton<ITenantContext, AsyncLocalTenantContext>();
+
         // Register AutoMapper with CustomerAutoMapperProfile
         services.AddAutoMapper(new CustomerAutoMapperProfile());
 

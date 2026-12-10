@@ -5,6 +5,7 @@ using B2B.BuildingBlocks.Cqrs;
 using B2B.BuildingBlocks.Mapping;
 using B2B.BuildingBlocks.Messaging;
 using B2B.BuildingBlocks.Notifications;
+using B2B.BuildingBlocks.Security;
 using Catalog.Service.GraphQL;
 using Catalog.Service.Handlers;
 using Catalog.Service.Mapping;
@@ -51,7 +52,8 @@ public static class CatalogServiceRegistration
         this IServiceCollection services,
         string? sqliteConnectionString = null)
     {
-        // Ensure a shared email notification service exists even in isolated unit test containers
+        // Ensure shared services exist even in isolated unit test containers
+        services.TryAddSingleton<ITenantContext, AsyncLocalTenantContext>();
         services.TryAddSingleton<IEmailNotificationService, InMemoryEmailNotificationService>();
 
         // Register AutoMapper with CatalogAutoMapperProfile & legacy IB2BMapper profile

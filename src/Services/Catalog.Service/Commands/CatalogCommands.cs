@@ -20,7 +20,8 @@ public sealed record CreateCatalogProductCommand(
     int LowStockThreshold = 15,
     IReadOnlyList<VolumePriceTierInput>? VolumePriceTiers = null,
     IReadOnlyList<Guid>? TagIds = null,
-    IReadOnlyList<ProductTagInput>? Tags = null) : ICommand<CatalogProductDto>;
+    IReadOnlyList<ProductTagInput>? Tags = null,
+    bool IsSharedWithGroup = false) : ICommand<CatalogProductDto>;
 
 public sealed record UpdateCatalogProductCommand(
     Guid ProductId,
@@ -35,7 +36,8 @@ public sealed record UpdateCatalogProductCommand(
     int LowStockThreshold = 15,
     IReadOnlyList<VolumePriceTierInput>? VolumePriceTiers = null,
     IReadOnlyList<Guid>? TagIds = null,
-    IReadOnlyList<ProductTagInput>? Tags = null) : ICommand<CatalogProductDto>;
+    IReadOnlyList<ProductTagInput>? Tags = null,
+    bool IsSharedWithGroup = false) : ICommand<CatalogProductDto>;
 
 public sealed record ArchiveCatalogProductCommand(Guid ProductId) : ICommand<CatalogProductDto>;
 

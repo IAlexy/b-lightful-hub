@@ -36,7 +36,7 @@
       flex-wrap: wrap;
       gap: 12px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .brand h1 { margin: 0; font-size: 1.25rem; }
     .badge {
       display: inline-flex;
@@ -65,7 +65,12 @@
       color: #fca5a5;
       border-color: rgba(239, 68, 68, 0.45);
     }
-    .nav-links { display: flex; gap: 10px; align-items: center; }
+    .badge.purple {
+      background: rgba(139, 92, 246, 0.18);
+      color: #c4b5fd;
+      border-color: rgba(139, 92, 246, 0.45);
+    }
+    .nav-links { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .nav-links a {
       color: var(--accent);
       text-decoration: none;
@@ -123,7 +128,7 @@
       margin-bottom: 20px;
     }
     .card h2 { margin-top: 0; font-size: 1.05rem; }
-    .toolbar { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .toolbar { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; align-items: center; }
     input, select, textarea {
       background: var(--surface-alt);
       color: var(--text);
@@ -142,6 +147,16 @@
       cursor: pointer;
     }
     button.primary:hover { background: var(--accent); color: #0f172a; }
+    button.google-btn {
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.google-btn:hover { background: #e2e8f0; }
     button.secondary {
       background: var(--surface-alt);
       color: var(--text);
@@ -190,6 +205,7 @@
       <h1 data-testid="portal-title">B-Lightful Hub — Dev Portal</h1>
       <span class="badge" data-testid="env-badge">Env: loading...</span>
       <span class="badge info" data-testid="seed-badge">Mockup Data: checking...</span>
+      <span class="badge purple" data-testid="auth-user-badge">Session: signing in...</span>
     </div>
     <nav class="nav-links">
       <a href="/swagger" data-testid="link-swagger">Swagger UI</a>
@@ -231,6 +247,7 @@
       <button class="tab-btn" data-tab="customers" data-testid="tab-customers">Customers</button>
       <button class="tab-btn" data-tab="orders" data-testid="tab-orders">Orders, Invoices &amp; Delivery</button>
       <button class="tab-btn" data-tab="graphql" data-testid="tab-graphql">Federated GraphQL Explorer</button>
+      <button class="tab-btn" data-tab="auth" data-testid="tab-auth">Auth, Google SSO &amp; Multi-Tenancy</button>
     </div>
 
     <!-- CATALOG PANEL -->
@@ -289,6 +306,7 @@
           <input id="customer-search-input" placeholder="Search customer..." data-testid="customer-search-input" />
           <button class="secondary" id="customer-search-btn" data-testid="customer-search-btn">Search</button>
         </div>
+        <div id="customers-access-notice" class="status-msg" data-testid="customers-access-notice"></div>
         <table>
           <thead>
             <tr>
@@ -393,10 +411,92 @@
         </div>
       </div>
     </section>
+
+    <!-- AUTH, GOOGLE SSO & MULTI-TENANCY PANEL -->
+    <section id="panel-auth" class="panel" data-testid="panel-auth">
+      <div class="card">
+        <h2>Dev Quick Role &amp; Tenant Switcher</h2>
+        <div class="toolbar">
+          <button class="secondary" data-testid="quick-login-admin" onclick="quickLogin('admin@b-lightful.io', 'Admin123!', 'b-lightful-default')">Default Tenant — Admin</button>
+          <button class="secondary" data-testid="quick-login-supplier" onclick="quickLogin('supplier@b-lightful.io', 'Supplier123!', 'b-lightful-default')">Default Tenant — Supplier</button>
+          <button class="secondary" data-testid="quick-login-customer" onclick="quickLogin('procurement@alpine-cloud.fr', 'Customer123!', 'b-lightful-default')">Default Tenant — Customer</button>
+          <button class="secondary" data-testid="quick-login-superadmin" onclick="quickLogin('superadmin@b-lightful.io', 'SuperAdmin123!', 'b-lightful-default')">Platform — SuperAdmin</button>
+          <button class="secondary" data-testid="quick-login-groupadmin" onclick="quickLogin('groupadmin@b-lightful.io', 'GroupAdmin123!', 'b-lightful-default')">Group — GroupAdmin</button>
+          <button class="secondary" data-testid="quick-login-helios" onclick="quickLogin('admin@helios-buyer.fr', 'Admin123!', 'helios-buyer')">Helios Buyer — Admin</button>
+          <button class="secondary" data-testid="quick-login-acme" onclick="quickLogin('admin@acme-industrial.io', 'Admin123!', 'acme-industrial')">Acme Group — Admin</button>
+        </div>
+        <div id="auth-status" class="status-msg" data-testid="auth-status"></div>
+      </div>
+
+      <div class="card">
+        <h2>Continue with Google (Instant Passwordless Sign-In)</h2>
+        <form id="google-auth-form" class="form-grid" data-testid="google-auth-form">
+          <label class="field">Workspace Tenant
+            <select name="tenantSlug" id="google-tenant-select" data-testid="google-tenant-select">
+              <option value="b-lightful-default">b-lightful-default</option>
+            </select>
+          </label>
+          <label class="field">Google Account Email (Dev OIDC)
+            <input name="email" type="email" required value="google.buyer@enterprise.io" data-testid="google-email-input" />
+          </label>
+          <label class="field">Full Name (Optional)
+            <input name="fullName" placeholder="Alex Martin" data-testid="google-name-input" />
+          </label>
+          <button type="submit" class="google-btn" data-testid="google-signin-btn">Continue with Google</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Email &amp; Password Sign In</h2>
+        <form id="login-form" class="form-grid" data-testid="login-form">
+          <label class="field">Workspace Tenant
+            <select name="tenantSlug" id="login-tenant-select" data-testid="login-tenant-select">
+              <option value="b-lightful-default">b-lightful-default</option>
+            </select>
+          </label>
+          <label class="field">Email<input name="email" type="email" required value="admin@b-lightful.io" data-testid="login-email-input" /></label>
+          <label class="field">Password<input name="password" type="password" required value="Admin123!" data-testid="login-password-input" /></label>
+          <button type="submit" class="primary" data-testid="login-submit">Sign In</button>
+        </form>
+      </div>
+
+      <div class="card" id="superadmin-tenant-filter-card" data-testid="superadmin-tenant-filter-card" style="display:none;">
+        <h2>SuperAdmin Tenant Scope Filter (Optional <code>X-Tenant-Id</code>)</h2>
+        <div class="toolbar">
+          <select id="superadmin-tenant-filter" data-testid="superadmin-tenant-filter">
+            <option value="">Default (My Token Tenant)</option>
+          </select>
+          <button class="secondary" id="superadmin-apply-tenant-btn" data-testid="superadmin-apply-tenant-btn">Apply Tenant Filter</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Active Tenant Users &amp; Roles</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Email</th>
+              <th>Full Name</th>
+              <th>Role</th>
+              <th>Auth Provider</th>
+              <th>Tenant</th>
+            </tr>
+          </thead>
+          <tbody id="auth-users-tbody" data-testid="auth-users-tbody"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <script>
     const fmtEur = (n) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(Number(n || 0));
+
+    const authState = {
+      accessToken: null,
+      refreshToken: null,
+      user: null,
+      superAdminTenantFilterId: ''
+    };
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -405,6 +505,99 @@
         .replaceAll('>', '&gt;')
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&#39;');
+    }
+
+    async function apiFetch(url, options = {}) {
+      const headers = new Headers(options.headers || {});
+      if (authState.accessToken) {
+        headers.set('Authorization', `Bearer ${authState.accessToken}`);
+      }
+      if ((authState.user?.role === 'SuperAdmin' || authState.user?.role === 'GroupAdmin') && authState.superAdminTenantFilterId) {
+        headers.set('X-Tenant-Id', authState.superAdminTenantFilterId);
+      }
+      return fetch(url, { ...options, headers });
+    }
+
+    function updateAuthBadge() {
+      const badge = document.querySelector('[data-testid="auth-user-badge"]');
+      if (!authState.user) {
+        badge.textContent = 'Session: signed out';
+        return;
+      }
+      const u = authState.user;
+      badge.textContent = `${u.role} · ${u.tenantSlug} (${u.authProvider}) · ${u.email}`;
+    }
+
+    function applyAuthTokens(tokens) {
+      authState.accessToken = tokens.accessToken;
+      authState.refreshToken = tokens.refreshToken;
+      authState.user = tokens.user;
+      authState.superAdminTenantFilterId = '';
+      const filterCard = document.getElementById('superadmin-tenant-filter-card');
+      const filterSelect = document.getElementById('superadmin-tenant-filter');
+      if (filterSelect) filterSelect.value = '';
+      if (filterCard) {
+        filterCard.style.display = (tokens.user?.role === 'SuperAdmin' || tokens.user?.role === 'GroupAdmin') ? 'block' : 'none';
+      }
+      updateAuthBadge();
+    }
+
+    async function loadPublicTenants() {
+      const res = await fetch('/api/auth/tenants/public');
+      if (!res.ok) return;
+      const tenants = await res.json();
+      const optionsHtml = tenants
+        .map((t) => `<option value="${escapeHtml(t.slug)}">${escapeHtml(t.name)} (${escapeHtml(t.slug)})</option>`)
+        .join('');
+      const googleSelect = document.getElementById('google-tenant-select');
+      const loginSelect = document.getElementById('login-tenant-select');
+      googleSelect.innerHTML = optionsHtml;
+      loginSelect.innerHTML = optionsHtml;
+      if (tenants.some((t) => t.slug === 'b-lightful-default')) {
+        googleSelect.value = 'b-lightful-default';
+        loginSelect.value = 'b-lightful-default';
+      }
+      document.getElementById('superadmin-tenant-filter').innerHTML =
+        '<option value="">Default (My Token Tenant)</option>' +
+        tenants.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)} (${escapeHtml(t.slug)})</option>`).join('');
+    }
+
+    window.quickLogin = async (email, password, tenantSlug) => {
+      const status = document.getElementById('auth-status');
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, tenantSlug })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        status.className = 'status-msg err';
+        status.textContent = err.message || `Login failed (${res.status}).`;
+        return;
+      }
+      const tokens = await res.json();
+      applyAuthTokens(tokens);
+      status.className = 'status-msg ok';
+      status.textContent = `Signed in as ${tokens.user.email} (${tokens.user.role} @ ${tokens.user.tenantSlug}).`;
+      await refreshAllPanels();
+    };
+
+    async function loadTenantUsers() {
+      const tbody = document.getElementById('auth-users-tbody');
+      const res = await apiFetch('/api/auth/users');
+      if (!res.ok) {
+        tbody.innerHTML = `<tr><td colspan="5">Restricted (${res.status} — Admin or SuperAdmin role required).</td></tr>`;
+        return;
+      }
+      const users = await res.json();
+      tbody.innerHTML = users.map((u) => `
+        <tr data-testid="user-row-${escapeHtml(u.email)}">
+          <td><code>${escapeHtml(u.email)}</code></td>
+          <td>${escapeHtml(u.fullName)}</td>
+          <td><span class="badge purple">${escapeHtml(u.role)}</span></td>
+          <td>${escapeHtml(u.authProvider)}</td>
+          <td><code>${escapeHtml(u.tenantSlug)}</code></td>
+        </tr>`).join('');
     }
 
     document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -421,16 +614,17 @@
       const data = await res.json();
       document.querySelector('[data-testid="env-badge"]').textContent = `Env: ${data.environment}`;
       document.querySelector('[data-testid="seed-badge"]').textContent = data.mockDataSeeded
-        ? `Mockup Data: Ready (${data.summary.products} SKUs, ${data.summary.customers} Customers)`
+        ? `Mockup Data: Ready (${data.summary.products} SKUs, ${data.summary.customers} Customers, ${data.summary.tenants} Tenants)`
         : 'Mockup Data: Minimal';
     }
 
     async function loadDashboard() {
-      const res = await fetch('/graphql', {
+      const res = await apiFetch('/graphql', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: 'query { dashboard { totalProducts lowStockProducts totalOrders totalOrderVolumeHt totalInvoices totalInvoicedTtc activeShipments } }' })
       });
+      if (!res.ok) return;
       const json = await res.json();
       const d = json.data?.dashboard;
       if (!d) return;
@@ -449,7 +643,11 @@
       if (includeArchived) params.set('includeArchived', 'true');
       const qs = params.toString();
       const url = qs ? `/api/catalog/products?${qs}` : '/api/catalog/products';
-      const res = await fetch(url);
+      const res = await apiFetch(url);
+      if (!res.ok) {
+        document.getElementById('catalog-tbody').innerHTML = `<tr><td colspan="7">Unable to load catalog (${res.status}).</td></tr>`;
+        return;
+      }
       const products = await res.json();
 
       if (!category && !search) {
@@ -508,7 +706,7 @@
 
     window.restockProduct = async (id, qty) => {
       const status = document.getElementById('product-status');
-      const res = await fetch(`/api/catalog/products/${id}/restock`, {
+      const res = await apiFetch(`/api/catalog/products/${id}/restock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ productId: id, quantityAdded: qty })
@@ -518,34 +716,51 @@
         status.className = 'status-msg ok';
         status.textContent = `Restocked ${result.product.sku} (+${qty}). Alerts triggered: ${result.refillAlertsTriggered}.`;
         await Promise.all([refreshCatalogWithCurrentFilters(), loadDashboard()]);
+      } else {
+        status.className = 'status-msg err';
+        status.textContent = `Restock denied (${res.status}).`;
       }
     };
 
     window.archiveProduct = async (id) => {
       const status = document.getElementById('product-status');
-      const res = await fetch(`/api/catalog/products/${id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/catalog/products/${id}`, { method: 'DELETE' });
       if (res.ok) {
         const archived = await res.json();
         status.className = 'status-msg ok';
         status.textContent = `Product ${archived.sku} archived.`;
         await Promise.all([refreshCatalogWithCurrentFilters(), loadDashboard()]);
+      } else {
+        status.className = 'status-msg err';
+        status.textContent = `Archive denied (${res.status}).`;
       }
     };
 
     window.unarchiveProduct = async (id) => {
       const status = document.getElementById('product-status');
-      const res = await fetch(`/api/catalog/products/${id}/unarchive`, { method: 'POST' });
+      const res = await apiFetch(`/api/catalog/products/${id}/unarchive`, { method: 'POST' });
       if (res.ok) {
         const restored = await res.json();
         status.className = 'status-msg ok';
         status.textContent = `Product ${restored.sku} unarchived.`;
         await Promise.all([refreshCatalogWithCurrentFilters(), loadDashboard()]);
+      } else {
+        status.className = 'status-msg err';
+        status.textContent = `Unarchive denied (${res.status}).`;
       }
     };
 
     async function loadCustomers(search = '') {
       const url = search ? `/api/customers?search=${encodeURIComponent(search)}` : '/api/customers';
-      const res = await fetch(url);
+      const notice = document.getElementById('customers-access-notice');
+      const res = await apiFetch(url);
+      if (!res.ok) {
+        notice.className = 'status-msg err';
+        notice.textContent = `Access restricted (${res.status} — Admin or SuperAdmin role required to list all customers).`;
+        document.getElementById('customers-tbody').innerHTML = '';
+        return;
+      }
+      notice.textContent = '';
       const customers = await res.json();
       document.getElementById('customers-tbody').innerHTML = customers.map((c) => `
         <tr data-testid="customer-row-${escapeHtml(c.sirenSiret)}">
@@ -558,11 +773,15 @@
     }
 
     async function loadOrdersAndFulfillment() {
-      const [orders, invoices, shipments] = await Promise.all([
-        fetch('/api/ordering/orders').then((r) => r.json()),
-        fetch('/api/invoicing/invoices').then((r) => r.json()),
-        fetch('/api/delivery/shipments').then((r) => r.json())
+      const [ordersRes, invoicesRes, shipmentsRes] = await Promise.all([
+        apiFetch('/api/ordering/orders'),
+        apiFetch('/api/invoicing/invoices'),
+        apiFetch('/api/delivery/shipments')
       ]);
+
+      const orders = ordersRes.ok ? await ordersRes.json() : [];
+      const invoices = invoicesRes.ok ? await invoicesRes.json() : [];
+      const shipments = shipmentsRes.ok ? await shipmentsRes.json() : [];
 
       document.getElementById('orders-tbody').innerHTML = orders.map((o) => `
         <tr data-testid="order-row-${escapeHtml(o.orderNumber)}">
@@ -592,14 +811,24 @@
     }
 
     window.markPaid = async (id) => {
-      await fetch(`/api/invoicing/invoices/${id}/pay`, { method: 'PATCH' });
+      await apiFetch(`/api/invoicing/invoices/${id}/pay`, { method: 'PATCH' });
       await Promise.all([loadDashboard(), loadOrdersAndFulfillment()]);
     };
 
     window.advanceShipment = async (id) => {
-      await fetch(`/api/delivery/shipments/${id}/advance`, { method: 'PATCH' });
+      await apiFetch(`/api/delivery/shipments/${id}/advance`, { method: 'PATCH' });
       await Promise.all([loadDashboard(), loadOrdersAndFulfillment()]);
     };
+
+    async function refreshAllPanels() {
+      await Promise.all([
+        loadDashboard(),
+        refreshCatalogWithCurrentFilters(),
+        loadCustomers(),
+        loadOrdersAndFulfillment(),
+        loadTenantUsers()
+      ]);
+    }
 
     document.getElementById('catalog-category-filter').addEventListener('change', () => refreshCatalogWithCurrentFilters());
     document.getElementById('catalog-search-input').addEventListener('input', () => refreshCatalogWithCurrentFilters());
@@ -607,11 +836,54 @@
     document.getElementById('catalog-refresh-btn').addEventListener('click', () => refreshCatalogWithCurrentFilters());
     document.getElementById('customer-search-btn').addEventListener('click', () => loadCustomers(document.getElementById('customer-search-input').value));
 
+    document.getElementById('superadmin-apply-tenant-btn').addEventListener('click', async () => {
+      authState.superAdminTenantFilterId = document.getElementById('superadmin-tenant-filter').value;
+      const status = document.getElementById('auth-status');
+      status.className = 'status-msg ok';
+      status.textContent = authState.superAdminTenantFilterId
+        ? `SuperAdmin tenant filter active: ${authState.superAdminTenantFilterId}`
+        : 'SuperAdmin tenant filter reset to default tenant.';
+      await refreshAllPanels();
+    });
+
+    document.getElementById('google-auth-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const email = String(fd.get('email') || '').trim();
+      const fullName = String(fd.get('fullName') || '').trim();
+      const tenantSlug = String(fd.get('tenantSlug') || 'b-lightful-default');
+      const status = document.getElementById('auth-status');
+
+      const devToken = fullName ? `dev-google:${email}|${fullName}` : `dev-google:${email}`;
+      const res = await fetch('/api/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: devToken, tenantSlug, fullName: fullName || null })
+      });
+      if (res.ok) {
+        const tokens = await res.json();
+        applyAuthTokens(tokens);
+        status.className = 'status-msg ok';
+        status.textContent = `Google Sign-In succeeded: ${tokens.user.email} (${tokens.user.role} @ ${tokens.user.tenantSlug}).`;
+        await refreshAllPanels();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        status.className = 'status-msg err';
+        status.textContent = err.message || `Google Sign-In failed (${res.status}).`;
+      }
+    });
+
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      await window.quickLogin(String(fd.get('email')), String(fd.get('password')), String(fd.get('tenantSlug')));
+    });
+
     document.getElementById('create-product-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const status = document.getElementById('product-status');
-      const res = await fetch('/api/catalog/products', {
+      const res = await apiFetch('/api/catalog/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -641,7 +913,7 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const status = document.getElementById('customer-status');
-      const res = await fetch('/api/customers', {
+      const res = await apiFetch('/api/customers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -671,7 +943,7 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const status = document.getElementById('order-status');
-      const res = await fetch('/api/ordering/orders', {
+      const res = await apiFetch('/api/ordering/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -696,7 +968,7 @@
 
     document.getElementById('graphql-run-btn').addEventListener('click', async () => {
       const query = document.getElementById('graphql-query-input').value;
-      const res = await fetch('/graphql', {
+      const res = await apiFetch('/graphql', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query })
@@ -705,7 +977,10 @@
       document.getElementById('graphql-result').textContent = JSON.stringify(json, null, 2);
     });
 
-    Promise.all([loadHealth(), loadDashboard(), loadCatalog(), loadCustomers(), loadOrdersAndFulfillment()]);
+    (async () => {
+      await Promise.all([loadHealth(), loadPublicTenants()]);
+      await window.quickLogin('admin@b-lightful.io', 'Admin123!', 'b-lightful-default');
+    })();
   </script>
 </body>
 </html>

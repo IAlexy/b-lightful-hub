@@ -12,6 +12,7 @@ public sealed class CatalogDomainException(string errorCode, string message) : I
 public sealed class CatalogCategoryDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Slug { get; set; } = string.Empty;
     public string? Description { get; set; }
@@ -22,6 +23,7 @@ public sealed class CatalogCategoryDataModel
 public sealed class ProductTagDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Value { get; set; }
     public string Color { get; set; } = "#0EA5E9";
@@ -51,6 +53,9 @@ public sealed class VolumePriceTierDataModel
 public sealed class CatalogProductDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? TenantGroupId { get; set; }
+    public bool IsSharedWithGroup { get; set; }
     public string Sku { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
@@ -124,6 +129,7 @@ public sealed class CatalogProductDataModel
 public sealed class StockRefillAlertDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public Guid ProductId { get; set; }
     public string Sku { get; set; } = string.Empty;
     public string ProductName { get; set; } = string.Empty;

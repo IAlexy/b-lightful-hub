@@ -4,7 +4,9 @@ using System.Collections.Concurrent;
 using B2B.BuildingBlocks.Cqrs;
 using B2B.BuildingBlocks.Mapping;
 using B2B.BuildingBlocks.Messaging;
+using B2B.BuildingBlocks.Security;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 public enum B2BInvoiceStatus
 {
@@ -16,6 +18,7 @@ public enum B2BInvoiceStatus
 public sealed class B2BInvoice
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid TenantId { get; init; } = TenantDefaults.DefaultTenantId;
     public required string InvoiceNumber { get; init; }
     public required Guid OrderId { get; init; }
     public required string OrderNumber { get; init; }
@@ -45,7 +48,8 @@ public sealed record B2BInvoiceDto(
     string Status,
     DateTime IssuedAtUtc,
     DateTime DueDateUtc,
-    DateTime? PaidAtUtc);
+    DateTime? PaidAtUtc,
+    Guid TenantId = default);
 
 public sealed class InvoiceToDtoProfile : IMapProfile<B2BInvoice, B2BInvoiceDto>
 {
@@ -66,7 +70,8 @@ public sealed class InvoiceToDtoProfile : IMapProfile<B2BInvoice, B2BInvoiceDto>
             source.Status.ToString(),
             source.IssuedAtUtc,
             source.DueDateUtc,
-            source.PaidAtUtc);
+            source.PaidAtUtc,
+            source.TenantId);
     }
 }
 
@@ -88,11 +93,13 @@ public sealed record IssueInvoiceCommand(
 
 public sealed class IssueInvoiceCommandHandler(
     InvoicingDataStore store,
-    IB2BMapper mapper) : ICommandHandler<IssueInvoiceCommand, B2BInvoiceDto>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : ICommandHandler<IssueInvoiceCommand, B2BInvoiceDto>
 {
     public Task<B2BInvoiceDto> HandleAsync(IssueInvoiceCommand command, CancellationToken ct = default)
     {
-        var existing = store.Invoices.Values.FirstOrDefault(i => i.OrderId == command.OrderId);
+        var activeTenantId = tenantContext.TenantId;
+        var existing = store.Invoices.Values.FirstOrDefault(i => i.TenantId == activeTenantId && i.OrderId == command.OrderId);
         if (existing is not null)
         {
             return Task.FromResult(mapper.Map<B2BInvoice, B2BInvoiceDto>(existing));
@@ -100,6 +107,7 @@ public sealed class IssueInvoiceCommandHandler(
 
         var invoice = new B2BInvoice
         {
+            TenantId = activeTenantId,
             InvoiceNumber = store.NextInvoiceNumber(),
             OrderId = command.OrderId,
             OrderNumber = command.OrderNumber,
@@ -118,13 +126,20 @@ public sealed record MarkInvoicePaidCommand(Guid InvoiceId) : ICommand<B2BInvoic
 
 public sealed class MarkInvoicePaidCommandHandler(
     InvoicingDataStore store,
-    IB2BMapper mapper) : ICommandHandler<MarkInvoicePaidCommand, B2BInvoiceDto?>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : ICommandHandler<MarkInvoicePaidCommand, B2BInvoiceDto?>
 {
     public Task<B2BInvoiceDto?> HandleAsync(MarkInvoicePaidCommand command, CancellationToken ct = default)
     {
+        var activeTenantId = tenantContext.TenantId;
         if (!store.Invoices.TryGetValue(command.InvoiceId, out var invoice))
         {
             return Task.FromResult<B2BInvoiceDto?>(null);
+        }
+
+        if (invoice.TenantId != activeTenantId)
+        {
+            throw new TenantAccessDeniedException($"Modifying invoice {command.InvoiceId} outside your tenant scope is forbidden.");
         }
 
         invoice.Status = B2BInvoiceStatus.Paid;
@@ -137,11 +152,16 @@ public sealed record GetInvoicesQuery : IQuery<IReadOnlyList<B2BInvoiceDto>>;
 
 public sealed class GetInvoicesQueryHandler(
     InvoicingDataStore store,
-    IB2BMapper mapper) : IQueryHandler<GetInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : IQueryHandler<GetInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>
 {
     public Task<IReadOnlyList<B2BInvoiceDto>> HandleAsync(GetInvoicesQuery query, CancellationToken ct = default)
     {
-        var list = store.Invoices.Values.OrderByDescending(i => i.IssuedAtUtc).ToList();
+        var activeTenantId = tenantContext.TenantId;
+        var list = store.Invoices.Values
+            .Where(i => i.TenantId == activeTenantId)
+            .OrderByDescending(i => i.IssuedAtUtc)
+            .ToList();
         return Task.FromResult(mapper.MapList<B2BInvoice, B2BInvoiceDto>(list));
     }
 }
@@ -150,11 +170,13 @@ public sealed record GetInvoiceByOrderIdQuery(Guid OrderId) : IQuery<B2BInvoiceD
 
 public sealed class GetInvoiceByOrderIdQueryHandler(
     InvoicingDataStore store,
-    IB2BMapper mapper) : IQueryHandler<GetInvoiceByOrderIdQuery, B2BInvoiceDto?>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : IQueryHandler<GetInvoiceByOrderIdQuery, B2BInvoiceDto?>
 {
     public Task<B2BInvoiceDto?> HandleAsync(GetInvoiceByOrderIdQuery query, CancellationToken ct = default)
     {
-        var invoice = store.Invoices.Values.FirstOrDefault(i => i.OrderId == query.OrderId);
+        var activeTenantId = tenantContext.TenantId;
+        var invoice = store.Invoices.Values.FirstOrDefault(i => i.TenantId == activeTenantId && i.OrderId == query.OrderId);
         return Task.FromResult(invoice is null ? null : mapper.Map<B2BInvoice, B2BInvoiceDto>(invoice));
     }
 }
@@ -179,6 +201,7 @@ public static class InvoicingServiceRegistration
 {
     public static IServiceCollection AddInvoicingMicroservice(this IServiceCollection services)
     {
+        services.TryAddSingleton<ITenantContext, AsyncLocalTenantContext>();
         services.AddSingleton<InvoicingDataStore>();
         services.AddSingleton<IMapProfile<B2BInvoice, B2BInvoiceDto>, InvoiceToDtoProfile>();
         services.AddTransient<ICommandHandler<IssueInvoiceCommand, B2BInvoiceDto>, IssueInvoiceCommandHandler>();

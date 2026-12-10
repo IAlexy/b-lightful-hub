@@ -2,8 +2,10 @@ using B2B.BuildingBlocks.Cqrs;
 using B2B.BuildingBlocks.Mapping;
 using B2B.BuildingBlocks.Messaging;
 using B2B.BuildingBlocks.Notifications;
+using B2B.BuildingBlocks.Security;
 using B2B.GraphQL.Gateway.DevEnvironment;
 using B2B.GraphQL.Gateway.GraphQL;
+using B2B.GraphQL.Gateway.Security;
 using Catalog.Service;
 using Catalog.Service.DataModels;
 using Catalog.Service.GraphQL;
@@ -25,6 +27,10 @@ builder.Services.AddSingleton<IB2BMapper, B2BMapper>();
 builder.Services.AddSingleton<IEventBus, InMemoryEventBus>();
 builder.Services.AddSingleton<IEmailNotificationService, InMemoryEmailNotificationService>();
 
+// 1.5 Register Multi-Tenant Auth.Service (JWT + Google OIDC + RBAC + Tenants) & Swagger Bearer Security
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddB2BGatewaySecurity(builder.Configuration, builder.Environment);
+
 // 2. Register the 5 B2B Microservice Bounded Contexts
 builder.Services.AddCatalogMicroservice();
 builder.Services.AddCustomerMicroservice();
@@ -34,9 +40,6 @@ builder.Services.AddDeliveryMicroservice();
 
 // 3. Register Federated GraphQL Engine
 builder.Services.AddSingleton<B2BFederatedGraphQLService>();
-
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
 
@@ -51,11 +54,21 @@ if (app.Environment.IsDevelopment())
     app.MapDevEnvironmentUi();
 }
 
+app.UseAuthentication();
+app.UseB2BTenantResolution();
+app.UseAuthorization();
+
+// ==========================================
+// 0. AUTHENTICATION, GOOGLE OIDC, RBAC & TENANTS (/api/auth/*)
+// ==========================================
+app.MapAuthEndpoints();
+
 // ==========================================
 // 1. FEDERATED GRAPHQL ENDPOINTS (/graphql)
 // ==========================================
 
 app.MapGet("/graphql/schema", () => Results.Text(B2BFederatedGraphQLService.SdlSchema, "text/plain"))
+   .AllowAnonymous()
    .WithName("GetGraphQLSchema")
    .WithOpenApi();
 
@@ -64,6 +77,7 @@ app.MapPost("/graphql", async ([FromBody] GraphQLRequest request, B2BFederatedGr
     var response = await graphQL.ExecuteAsync(request, ct);
     return Results.Ok(response);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("ExecuteGraphQL")
 .WithOpenApi();
 
@@ -85,6 +99,7 @@ app.MapGet("/api/catalog/products", async (
         new GetCatalogProductsQuery(category, search, tag, lowStockOnly, inStockOnly, includeArchived ?? false), ct);
     return Results.Ok(products);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("GetCatalogProducts")
 .WithOpenApi();
 
@@ -96,6 +111,7 @@ app.MapGet("/api/catalog/products/{id:guid}", async (Guid id, [FromQuery] bool? 
         ? Results.NotFound(new { errorCode = "PRODUCT_NOT_FOUND", message = $"Catalog product {id} was not found." })
         : Results.Ok(product);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("GetCatalogProductById")
 .WithOpenApi();
 
@@ -107,6 +123,7 @@ app.MapGet("/api/catalog/products/sku/{sku}", async (string sku, [FromQuery] boo
         ? Results.NotFound(new { errorCode = "PRODUCT_NOT_FOUND", message = $"Catalog product '{sku}' was not found." })
         : Results.Ok(product);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("GetCatalogProductBySku")
 .WithOpenApi();
 
@@ -116,6 +133,7 @@ app.MapGet("/api/catalog/products/sku/{sku}/availability", async (string sku, [F
         new ValidateProductAvailabilityQuery(sku, quantity ?? 1), ct);
     return Results.Ok(check);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("ValidateCatalogProductAvailability")
 .WithOpenApi();
 
@@ -139,6 +157,7 @@ app.MapPost("/api/catalog/products", async ([FromBody] CreateCatalogProductComma
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("CreateCatalogProduct")
 .WithOpenApi();
 
@@ -159,6 +178,7 @@ app.MapPut("/api/catalog/products/{id:guid}", async (Guid id, [FromBody] UpdateC
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("UpdateCatalogProduct")
 .WithOpenApi();
 
@@ -179,6 +199,7 @@ app.MapDelete("/api/catalog/products/{id:guid}", async (Guid id, ISender sender,
         return Results.Conflict(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("ArchiveCatalogProduct")
 .WithOpenApi();
 
@@ -199,6 +220,7 @@ app.MapPost("/api/catalog/products/{id:guid}/unarchive", async (Guid id, ISender
         return Results.Conflict(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("UnarchiveCatalogProduct")
 .WithOpenApi();
 
@@ -223,6 +245,7 @@ app.MapPut("/api/catalog/products/{id:guid}/volume-tiers", async (
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("SetProductVolumePriceTiers")
 .WithOpenApi();
 
@@ -251,6 +274,7 @@ app.MapPost("/api/catalog/products/{id:guid}/restock", async (
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("RestockCatalogProduct")
 .WithOpenApi();
 
@@ -275,6 +299,7 @@ app.MapPatch("/api/catalog/products/{id:guid}/stock", async (
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("AdjustCatalogStock")
 .WithOpenApi();
 
@@ -296,6 +321,7 @@ app.MapGet("/api/catalog/products/{id:guid}/refill-alerts", async (
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("GetProductRefillAlerts")
 .WithOpenApi();
 
@@ -324,6 +350,7 @@ app.MapPost("/api/catalog/products/{id:guid}/refill-alerts", async (
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("SubscribeStockRefillAlert")
 .WithOpenApi();
 
@@ -340,6 +367,7 @@ app.MapDelete("/api/catalog/refill-alerts/{alertId:guid}", async (Guid alertId, 
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("UnsubscribeStockRefillAlert")
 .WithOpenApi();
 
@@ -350,6 +378,7 @@ app.MapGet("/api/catalog/categories", async ([FromQuery] string? search, ISender
         new GetCatalogCategoriesQuery(search), ct);
     return Results.Ok(categories);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("GetCatalogCategories")
 .WithOpenApi();
 
@@ -361,6 +390,7 @@ app.MapGet("/api/catalog/categories/{id:guid}", async (Guid id, ISender sender, 
         ? Results.NotFound(new { errorCode = "CATEGORY_NOT_FOUND", message = $"Catalog category {id} was not found." })
         : Results.Ok(category);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("GetCatalogCategoryById")
 .WithOpenApi();
 
@@ -380,6 +410,7 @@ app.MapPost("/api/catalog/categories", async ([FromBody] CreateCatalogCategoryCo
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("CreateCatalogCategory")
 .WithOpenApi();
 
@@ -404,6 +435,7 @@ app.MapPut("/api/catalog/categories/{id:guid}", async (Guid id, [FromBody] Updat
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("UpdateCatalogCategory")
 .WithOpenApi();
 
@@ -424,6 +456,7 @@ app.MapDelete("/api/catalog/categories/{id:guid}", async (Guid id, ISender sende
         return Results.Conflict(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("DeleteCatalogCategory")
 .WithOpenApi();
 
@@ -434,6 +467,7 @@ app.MapGet("/api/catalog/tags", async ([FromQuery] string? search, ISender sende
         new GetProductTagsQuery(search), ct);
     return Results.Ok(tags);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("GetProductTags")
 .WithOpenApi();
 
@@ -445,6 +479,7 @@ app.MapGet("/api/catalog/tags/{tagId:guid}", async (Guid tagId, ISender sender, 
         ? Results.NotFound(new { errorCode = "PRODUCT_TAG_NOT_FOUND", message = $"Product tag {tagId} was not found." })
         : Results.Ok(tag);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("GetProductTagById")
 .WithOpenApi();
 
@@ -464,6 +499,7 @@ app.MapPost("/api/catalog/tags", async ([FromBody] CreateProductTagCommand comma
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("CreateProductTag")
 .WithOpenApi();
 
@@ -480,6 +516,7 @@ app.MapDelete("/api/catalog/tags/{tagId:guid}", async (Guid tagId, ISender sende
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("DeleteProductTag")
 .WithOpenApi();
 
@@ -496,6 +533,7 @@ app.MapPost("/api/catalog/products/{productId:guid}/tags/{tagId:guid}", async (G
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("AssignTagToProduct")
 .WithOpenApi();
 
@@ -512,6 +550,7 @@ app.MapDelete("/api/catalog/products/{productId:guid}/tags/{tagId:guid}", async 
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CatalogWrite)
 .WithName("RemoveTagFromProduct")
 .WithOpenApi();
 
@@ -520,6 +559,7 @@ app.MapPost("/api/catalog/graphql", async ([FromBody] CatalogGraphQLRequest requ
     var response = await resolver.ExecuteAsync(request, ct);
     return Results.Ok(response);
 })
+.RequireAuthorization(B2BPolicies.RequireAuthenticated)
 .WithName("ExecuteCatalogSubgraphGraphQL")
 .WithOpenApi();
 
@@ -533,15 +573,22 @@ app.MapGet("/api/customers", async ([FromQuery] string? search, [FromQuery] stri
         new GetB2BCustomersQuery(search, tag), ct);
     return Results.Ok(customers);
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("GetB2BCustomers")
 .WithOpenApi();
 
-app.MapGet("/api/customers/{id:guid}", async (Guid id, ISender sender, CancellationToken ct) =>
+app.MapGet("/api/customers/{id:guid}", async (Guid id, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     var customer = await sender.SendQueryAsync<GetB2BCustomerByIdQuery, B2BCustomerDto?>(
         new GetB2BCustomerByIdQuery(id), ct);
     return customer is null ? Results.NotFound(new { errorCode = "CUSTOMER_NOT_FOUND", message = $"Customer {id} was not found." }) : Results.Ok(customer);
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("GetB2BCustomerById")
 .WithOpenApi();
 
@@ -561,6 +608,7 @@ app.MapPost("/api/customers", async ([FromBody] CreateB2BCustomerCommand command
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("CreateB2BCustomer")
 .WithOpenApi();
 
@@ -585,6 +633,7 @@ app.MapPut("/api/customers/{id:guid}", async (Guid id, [FromBody] UpdateB2BCusto
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("UpdateB2BCustomer")
 .WithOpenApi();
 
@@ -600,6 +649,7 @@ app.MapDelete("/api/customers/{id:guid}", async (Guid id, ISender sender, Cancel
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("DeleteB2BCustomer")
 .WithOpenApi();
 
@@ -609,6 +659,7 @@ app.MapGet("/api/customers/tags", async ([FromQuery] string? search, ISender sen
     var tags = await sender.SendQueryAsync<GetCustomTagsQuery, IReadOnlyList<CustomTagDto>>(new GetCustomTagsQuery(search), ct);
     return Results.Ok(tags);
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("GetCustomTags")
 .WithOpenApi();
 
@@ -617,6 +668,7 @@ app.MapGet("/api/customers/tags/{tagId:guid}", async (Guid tagId, ISender sender
     var tag = await sender.SendQueryAsync<GetCustomTagByIdQuery, CustomTagDto?>(new GetCustomTagByIdQuery(tagId), ct);
     return tag is null ? Results.NotFound(new { errorCode = "TAG_NOT_FOUND", message = $"Custom tag {tagId} was not found." }) : Results.Ok(tag);
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("GetCustomTagById")
 .WithOpenApi();
 
@@ -636,6 +688,7 @@ app.MapPost("/api/customers/tags", async ([FromBody] CreateCustomTagCommand comm
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("CreateCustomTag")
 .WithOpenApi();
 
@@ -651,6 +704,7 @@ app.MapDelete("/api/customers/tags/{tagId:guid}", async (Guid tagId, ISender sen
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("DeleteCustomTag")
 .WithOpenApi();
 
@@ -667,6 +721,7 @@ app.MapPost("/api/customers/{customerId:guid}/tags/{tagId:guid}", async (Guid cu
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("AssignTagToCustomer")
 .WithOpenApi();
 
@@ -683,11 +738,17 @@ app.MapDelete("/api/customers/{customerId:guid}/tags/{tagId:guid}", async (Guid 
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("RemoveTagFromCustomer")
 .WithOpenApi();
 
-app.MapGet("/api/customers/{id:guid}/orders", async (Guid id, ISender sender, CancellationToken ct) =>
+app.MapGet("/api/customers/{id:guid}/orders", async (Guid id, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var orders = await sender.SendQueryAsync<GetCustomerOrdersQuery, IReadOnlyList<PurchaseOrderDto>>(
@@ -699,11 +760,17 @@ app.MapGet("/api/customers/{id:guid}/orders", async (Guid id, ISender sender, Ca
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("GetCustomerOrders")
 .WithOpenApi();
 
-app.MapGet("/api/customers/{id:guid}/invoices", async (Guid id, ISender sender, CancellationToken ct) =>
+app.MapGet("/api/customers/{id:guid}/invoices", async (Guid id, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var invoices = await sender.SendQueryAsync<GetCustomerInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>(
@@ -715,11 +782,17 @@ app.MapGet("/api/customers/{id:guid}/invoices", async (Guid id, ISender sender, 
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("GetCustomerInvoices")
 .WithOpenApi();
 
-app.MapGet("/api/customers/{id:guid}/deliveries", async (Guid id, ISender sender, CancellationToken ct) =>
+app.MapGet("/api/customers/{id:guid}/deliveries", async (Guid id, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var deliveries = await sender.SendQueryAsync<GetCustomerDeliveriesQuery, IReadOnlyList<B2BShipmentDto>>(
@@ -731,11 +804,17 @@ app.MapGet("/api/customers/{id:guid}/deliveries", async (Guid id, ISender sender
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("GetCustomerDeliveries")
 .WithOpenApi();
 
-app.MapGet("/api/customers/{id:guid}/favorite-products", async (Guid id, ISender sender, CancellationToken ct) =>
+app.MapGet("/api/customers/{id:guid}/favorite-products", async (Guid id, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var favorites = await sender.SendQueryAsync<GetCustomerFavoriteProductsQuery, IReadOnlyList<CustomerFavoriteProductDto>>(
@@ -747,11 +826,17 @@ app.MapGet("/api/customers/{id:guid}/favorite-products", async (Guid id, ISender
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("GetCustomerFavoriteProducts")
 .WithOpenApi();
 
-app.MapPost("/api/customers/{id:guid}/favorite-products/{productId:guid}", async (Guid id, Guid productId, ISender sender, CancellationToken ct) =>
+app.MapPost("/api/customers/{id:guid}/favorite-products/{productId:guid}", async (Guid id, Guid productId, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var favorite = await sender.SendCommandAsync<AddManualFavoriteProductCommand, CustomerFavoriteProductDto>(
@@ -767,11 +852,17 @@ app.MapPost("/api/customers/{id:guid}/favorite-products/{productId:guid}", async
         return Results.Conflict(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("AddManualFavoriteProduct")
 .WithOpenApi();
 
-app.MapDelete("/api/customers/{id:guid}/favorite-products/{productId:guid}", async (Guid id, Guid productId, ISender sender, CancellationToken ct) =>
+app.MapDelete("/api/customers/{id:guid}/favorite-products/{productId:guid}", async (Guid id, Guid productId, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var removed = await sender.SendCommandAsync<RemoveManualFavoriteProductCommand, bool>(
@@ -783,11 +874,17 @@ app.MapDelete("/api/customers/{id:guid}/favorite-products/{productId:guid}", asy
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("RemoveManualFavoriteProduct")
 .WithOpenApi();
 
-app.MapGet("/api/customers/{id:guid}/wishlist", async (Guid id, ISender sender, CancellationToken ct) =>
+app.MapGet("/api/customers/{id:guid}/wishlist", async (Guid id, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var wishlist = await sender.SendQueryAsync<GetCustomerWishlistQuery, IReadOnlyList<CustomerWishlistItemDto>>(
@@ -799,11 +896,17 @@ app.MapGet("/api/customers/{id:guid}/wishlist", async (Guid id, ISender sender, 
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("GetCustomerWishlist")
 .WithOpenApi();
 
-app.MapPost("/api/customers/{id:guid}/wishlist", async (Guid id, [FromBody] AddProductToWishlistCommand command, ISender sender, CancellationToken ct) =>
+app.MapPost("/api/customers/{id:guid}/wishlist", async (Guid id, [FromBody] AddProductToWishlistCommand command, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var created = await sender.SendCommandAsync<AddProductToWishlistCommand, CustomerWishlistItemDto>(
@@ -823,11 +926,17 @@ app.MapPost("/api/customers/{id:guid}/wishlist", async (Guid id, [FromBody] AddP
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("AddProductToWishlist")
 .WithOpenApi();
 
-app.MapPut("/api/customers/{id:guid}/wishlist/{productId:guid}", async (Guid id, Guid productId, [FromBody] UpdateWishlistItemCommand command, ISender sender, CancellationToken ct) =>
+app.MapPut("/api/customers/{id:guid}/wishlist/{productId:guid}", async (Guid id, Guid productId, [FromBody] UpdateWishlistItemCommand command, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var updated = await sender.SendCommandAsync<UpdateWishlistItemCommand, CustomerWishlistItemDto>(
@@ -843,11 +952,17 @@ app.MapPut("/api/customers/{id:guid}/wishlist/{productId:guid}", async (Guid id,
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("UpdateWishlistItem")
 .WithOpenApi();
 
-app.MapDelete("/api/customers/{id:guid}/wishlist/{productId:guid}", async (Guid id, Guid productId, ISender sender, CancellationToken ct) =>
+app.MapDelete("/api/customers/{id:guid}/wishlist/{productId:guid}", async (Guid id, Guid productId, ITenantContext tenantContext, ISender sender, CancellationToken ct) =>
 {
+    if (!GatewaySecurityExtensions.CanAccessCustomerResource(tenantContext, id))
+    {
+        return Results.Forbid();
+    }
+
     try
     {
         var removed = await sender.SendCommandAsync<RemoveProductFromWishlistCommand, bool>(
@@ -859,6 +974,7 @@ app.MapDelete("/api/customers/{id:guid}/wishlist/{productId:guid}", async (Guid 
         return Results.NotFound(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.CustomerSelfOrAdmin)
 .WithName("RemoveProductFromWishlist")
 .WithOpenApi();
 
@@ -867,6 +983,7 @@ app.MapPost("/api/customers/graphql", async ([FromBody] CustomerGraphQLRequest r
     var response = await resolver.ExecuteAsync(request, ct);
     return Results.Ok(response);
 })
+.RequireAuthorization(B2BPolicies.CustomerManagement)
 .WithName("ExecuteCustomerSubgraphGraphQL")
 .WithOpenApi();
 
@@ -880,6 +997,7 @@ app.MapGet("/api/ordering/orders", async ([FromQuery] string? buyerVatNumber, IS
         new GetPurchaseOrdersQuery(buyerVatNumber), ct);
     return Results.Ok(orders);
 })
+.RequireAuthorization(B2BPolicies.OrderingAccess)
 .WithName("GetPurchaseOrders")
 .WithOpenApi();
 
@@ -889,6 +1007,7 @@ app.MapGet("/api/ordering/orders/{id:guid}", async (Guid id, ISender sender, Can
         new GetPurchaseOrderByIdQuery(id), ct);
     return order is null ? Results.NotFound() : Results.Ok(order);
 })
+.RequireAuthorization(B2BPolicies.OrderingAccess)
 .WithName("GetPurchaseOrderById")
 .WithOpenApi();
 
@@ -908,6 +1027,7 @@ app.MapPost("/api/ordering/orders", async ([FromBody] CreatePurchaseOrderCommand
         return Results.BadRequest(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.OrderingAccess)
 .WithName("CreatePurchaseOrder")
 .WithOpenApi();
 
@@ -928,6 +1048,7 @@ app.MapDelete("/api/ordering/orders/{orderId:guid}", async (Guid orderId, [FromQ
         return Results.Conflict(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.OrderingAccess)
 .WithName("CancelPurchaseOrder")
 .WithOpenApi();
 
@@ -948,6 +1069,7 @@ app.MapDelete("/api/ordering/orders/{orderId:guid}/lines/{lineId:guid}", async (
         return Results.Conflict(new { errorCode = ex.ErrorCode, message = ex.Message });
     }
 })
+.RequireAuthorization(B2BPolicies.OrderingAccess)
 .WithName("CancelOrderLine")
 .WithOpenApi();
 
@@ -956,6 +1078,7 @@ app.MapPost("/api/ordering/graphql", async ([FromBody] OrderingGraphQLRequest re
     var response = await resolver.ExecuteAsync(request, ct);
     return Results.Ok(response);
 })
+.RequireAuthorization(B2BPolicies.OrderingAccess)
 .WithName("ExecuteOrderingSubgraphGraphQL")
 .WithOpenApi();
 
@@ -968,6 +1091,7 @@ app.MapGet("/api/invoicing/invoices", async (ISender sender, CancellationToken c
     var invoices = await sender.SendQueryAsync<GetInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>(new GetInvoicesQuery(), ct);
     return Results.Ok(invoices);
 })
+.RequireAuthorization(B2BPolicies.InvoicingRead)
 .WithName("GetInvoices")
 .WithOpenApi();
 
@@ -976,6 +1100,7 @@ app.MapPatch("/api/invoicing/invoices/{id:guid}/pay", async (Guid id, ISender se
     var updated = await sender.SendCommandAsync<MarkInvoicePaidCommand, B2BInvoiceDto?>(new MarkInvoicePaidCommand(id), ct);
     return updated is null ? Results.NotFound() : Results.Ok(updated);
 })
+.RequireAuthorization(B2BPolicies.InvoicingWrite)
 .WithName("MarkInvoicePaid")
 .WithOpenApi();
 
@@ -988,6 +1113,7 @@ app.MapGet("/api/delivery/shipments", async (ISender sender, CancellationToken c
     var shipments = await sender.SendQueryAsync<GetShipmentsQuery, IReadOnlyList<B2BShipmentDto>>(new GetShipmentsQuery(), ct);
     return Results.Ok(shipments);
 })
+.RequireAuthorization(B2BPolicies.DeliveryRead)
 .WithName("GetShipments")
 .WithOpenApi();
 
@@ -996,6 +1122,7 @@ app.MapPatch("/api/delivery/shipments/{id:guid}/advance", async (Guid id, ISende
     var updated = await sender.SendCommandAsync<AdvanceShipmentStatusCommand, B2BShipmentDto?>(new AdvanceShipmentStatusCommand(id), ct);
     return updated is null ? Results.NotFound() : Results.Ok(updated);
 })
+.RequireAuthorization(B2BPolicies.DeliveryWrite)
 .WithName("AdvanceShipmentStatus")
 .WithOpenApi();
 

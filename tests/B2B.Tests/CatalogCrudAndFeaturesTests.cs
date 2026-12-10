@@ -609,6 +609,7 @@ public class CatalogCrudAndFeaturesTests
     {
         await using var factory = new WebApplicationFactory<Program>();
         using var client = factory.CreateClient();
+        await client.AuthenticateAsDefaultAdminAsync();
 
         // 1. Create product with 0 initial stock via POST /api/catalog/products
         var createResp = await client.PostAsJsonAsync("/api/catalog/products", new CreateCatalogProductCommand(

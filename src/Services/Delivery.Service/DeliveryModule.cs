@@ -4,7 +4,9 @@ using System.Collections.Concurrent;
 using B2B.BuildingBlocks.Cqrs;
 using B2B.BuildingBlocks.Mapping;
 using B2B.BuildingBlocks.Messaging;
+using B2B.BuildingBlocks.Security;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 public enum B2BShipmentStatus
 {
@@ -16,6 +18,7 @@ public enum B2BShipmentStatus
 public sealed class B2BShipment
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid TenantId { get; init; } = TenantDefaults.DefaultTenantId;
     public required string TrackingNumber { get; init; }
     public required Guid OrderId { get; init; }
     public required string OrderNumber { get; init; }
@@ -39,7 +42,8 @@ public sealed record B2BShipmentDto(
     int PalletCount,
     string Status,
     DateTime EstimatedDeliveryUtc,
-    DateTime? DeliveredAtUtc);
+    DateTime? DeliveredAtUtc,
+    Guid TenantId = default);
 
 public sealed class ShipmentToDtoProfile : IMapProfile<B2BShipment, B2BShipmentDto>
 {
@@ -57,7 +61,8 @@ public sealed class ShipmentToDtoProfile : IMapProfile<B2BShipment, B2BShipmentD
             source.PalletCount,
             source.Status.ToString(),
             source.EstimatedDeliveryUtc,
-            source.DeliveredAtUtc);
+            source.DeliveredAtUtc,
+            source.TenantId);
     }
 }
 
@@ -77,11 +82,13 @@ public sealed record ScheduleShipmentCommand(
 
 public sealed class ScheduleShipmentCommandHandler(
     DeliveryDataStore store,
-    IB2BMapper mapper) : ICommandHandler<ScheduleShipmentCommand, B2BShipmentDto>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : ICommandHandler<ScheduleShipmentCommand, B2BShipmentDto>
 {
     public Task<B2BShipmentDto> HandleAsync(ScheduleShipmentCommand command, CancellationToken ct = default)
     {
-        var existing = store.Shipments.Values.FirstOrDefault(s => s.OrderId == command.OrderId);
+        var activeTenantId = tenantContext.TenantId;
+        var existing = store.Shipments.Values.FirstOrDefault(s => s.TenantId == activeTenantId && s.OrderId == command.OrderId);
         if (existing is not null)
         {
             return Task.FromResult(mapper.Map<B2BShipment, B2BShipmentDto>(existing));
@@ -90,6 +97,7 @@ public sealed class ScheduleShipmentCommandHandler(
         var carrier = command.TotalWeightKg > 150.0 ? "DHL Global Freight B2B" : "Geodis Express Palette";
         var shipment = new B2BShipment
         {
+            TenantId = activeTenantId,
             TrackingNumber = store.NextTrackingNumber(),
             OrderId = command.OrderId,
             OrderNumber = command.OrderNumber,
@@ -108,13 +116,20 @@ public sealed record AdvanceShipmentStatusCommand(Guid ShipmentId) : ICommand<B2
 
 public sealed class AdvanceShipmentStatusCommandHandler(
     DeliveryDataStore store,
-    IB2BMapper mapper) : ICommandHandler<AdvanceShipmentStatusCommand, B2BShipmentDto?>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : ICommandHandler<AdvanceShipmentStatusCommand, B2BShipmentDto?>
 {
     public Task<B2BShipmentDto?> HandleAsync(AdvanceShipmentStatusCommand command, CancellationToken ct = default)
     {
+        var activeTenantId = tenantContext.TenantId;
         if (!store.Shipments.TryGetValue(command.ShipmentId, out var shipment))
         {
             return Task.FromResult<B2BShipmentDto?>(null);
+        }
+
+        if (shipment.TenantId != activeTenantId)
+        {
+            throw new TenantAccessDeniedException($"Advancing shipment {command.ShipmentId} outside your tenant scope is forbidden.");
         }
 
         if (shipment.Status == B2BShipmentStatus.Preparing)
@@ -135,11 +150,16 @@ public sealed record GetShipmentsQuery : IQuery<IReadOnlyList<B2BShipmentDto>>;
 
 public sealed class GetShipmentsQueryHandler(
     DeliveryDataStore store,
-    IB2BMapper mapper) : IQueryHandler<GetShipmentsQuery, IReadOnlyList<B2BShipmentDto>>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : IQueryHandler<GetShipmentsQuery, IReadOnlyList<B2BShipmentDto>>
 {
     public Task<IReadOnlyList<B2BShipmentDto>> HandleAsync(GetShipmentsQuery query, CancellationToken ct = default)
     {
-        var list = store.Shipments.Values.OrderByDescending(s => s.EstimatedDeliveryUtc).ToList();
+        var activeTenantId = tenantContext.TenantId;
+        var list = store.Shipments.Values
+            .Where(s => s.TenantId == activeTenantId)
+            .OrderByDescending(s => s.EstimatedDeliveryUtc)
+            .ToList();
         return Task.FromResult(mapper.MapList<B2BShipment, B2BShipmentDto>(list));
     }
 }
@@ -148,11 +168,13 @@ public sealed record GetShipmentByOrderIdQuery(Guid OrderId) : IQuery<B2BShipmen
 
 public sealed class GetShipmentByOrderIdQueryHandler(
     DeliveryDataStore store,
-    IB2BMapper mapper) : IQueryHandler<GetShipmentByOrderIdQuery, B2BShipmentDto?>
+    IB2BMapper mapper,
+    ITenantContext tenantContext) : IQueryHandler<GetShipmentByOrderIdQuery, B2BShipmentDto?>
 {
     public Task<B2BShipmentDto?> HandleAsync(GetShipmentByOrderIdQuery query, CancellationToken ct = default)
     {
-        var shipment = store.Shipments.Values.FirstOrDefault(s => s.OrderId == query.OrderId);
+        var activeTenantId = tenantContext.TenantId;
+        var shipment = store.Shipments.Values.FirstOrDefault(s => s.TenantId == activeTenantId && s.OrderId == query.OrderId);
         return Task.FromResult(shipment is null ? null : mapper.Map<B2BShipment, B2BShipmentDto>(shipment));
     }
 }
@@ -176,6 +198,7 @@ public static class DeliveryServiceRegistration
 {
     public static IServiceCollection AddDeliveryMicroservice(this IServiceCollection services)
     {
+        services.TryAddSingleton<ITenantContext, AsyncLocalTenantContext>();
         services.AddSingleton<DeliveryDataStore>();
         services.AddSingleton<IMapProfile<B2BShipment, B2BShipmentDto>, ShipmentToDtoProfile>();
         services.AddTransient<ICommandHandler<ScheduleShipmentCommand, B2BShipmentDto>, ScheduleShipmentCommandHandler>();

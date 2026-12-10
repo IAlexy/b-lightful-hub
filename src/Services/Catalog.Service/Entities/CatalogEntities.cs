@@ -1,11 +1,16 @@
 namespace Catalog.Service.Entities;
 
+using B2B.BuildingBlocks.Security;
+
 /// <summary>
 /// Table 1 ("CatalogCategories"): Relational B2B Product Category entity.
 /// </summary>
-public class CatalogCategoryEntity
+public class CatalogCategoryEntity : IGroupShareable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? TenantGroupId { get; set; }
+    public bool IsSharedWithGroup { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Slug { get; set; } = string.Empty;
     public string? Description { get; set; }
@@ -18,9 +23,12 @@ public class CatalogCategoryEntity
 /// Table 2 ("CatalogProducts"): Relational B2B Catalog Product entity supporting
 /// soft-delete (IsArchived), stock tracking, multi-tier volume pricing, tags, and refill alerts.
 /// </summary>
-public class CatalogProductEntity
+public class CatalogProductEntity : IGroupShareable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? TenantGroupId { get; set; }
+    public bool IsSharedWithGroup { get; set; }
     public string Sku { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
@@ -49,9 +57,12 @@ public class CatalogProductEntity
 /// <summary>
 /// Table 3 ("ProductTags"): Independent Product Tag entity (matching Customer's 3-table tag pattern).
 /// </summary>
-public class ProductTagEntity
+public class ProductTagEntity : IGroupShareable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? TenantGroupId { get; set; }
+    public bool IsSharedWithGroup { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Value { get; set; }
     public string Color { get; set; } = "#0EA5E9";
@@ -64,8 +75,11 @@ public class ProductTagEntity
 /// Table 4 ("ProductTagAssignments"): Many-to-Many Association Entity linking
 /// CatalogProducts and independent ProductTags.
 /// </summary>
-public class ProductTagAssignmentEntity
+public class ProductTagAssignmentEntity : IGroupShareable
 {
+    public Guid TenantId { get; set; }
+    public Guid? TenantGroupId { get; set; }
+    public bool IsSharedWithGroup { get; set; }
     public Guid ProductId { get; set; }
     public CatalogProductEntity Product { get; set; } = null!;
 
@@ -78,9 +92,12 @@ public class ProductTagAssignmentEntity
 /// <summary>
 /// Table 5 ("ProductVolumePriceTiers"): Multi-tier B2B volume pricing brackets per product.
 /// </summary>
-public class ProductVolumePriceTierEntity
+public class ProductVolumePriceTierEntity : IGroupShareable
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid? TenantGroupId { get; set; }
+    public bool IsSharedWithGroup { get; set; }
     public Guid ProductId { get; set; }
     public CatalogProductEntity Product { get; set; } = null!;
 
@@ -92,9 +109,10 @@ public class ProductVolumePriceTierEntity
 /// Table 6 ("StockRefillAlerts"): Customer email alert subscriptions triggered when an out-of-stock
 /// product transitions from 0 available stock to > 0 available stock.
 /// </summary>
-public class StockRefillAlertEntity
+public class StockRefillAlertEntity : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public Guid ProductId { get; set; }
     public CatalogProductEntity Product { get; set; } = null!;
 

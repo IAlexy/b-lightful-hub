@@ -15,7 +15,8 @@ public sealed record CustomTagDto(
     Guid Id,
     string Name,
     string? Value,
-    string Color);
+    string Color,
+    Guid TenantId = default);
 
 /// <summary>
 /// Output DTO representing a B2B Customer with its SIREN/SIRET, Invoicing & Delivery addresses,
@@ -32,7 +33,8 @@ public sealed record B2BCustomerDto(
     string? PhoneNumber,
     IReadOnlyList<CustomTagDto> Tags,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc);
+    DateTime UpdatedAtUtc,
+    Guid TenantId = default);
 
 /// <summary>
 /// Output DTO representing a B2B Customer's Favorite Product (combining automatic order frequency

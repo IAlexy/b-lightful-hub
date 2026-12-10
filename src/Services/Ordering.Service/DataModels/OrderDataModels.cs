@@ -29,6 +29,7 @@ public sealed class OrderCancellationException(string errorCode, string message)
 public class CustomerDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string CompanyName { get; set; } = string.Empty;
     public string VatNumber { get; set; } = string.Empty;
     public string ContactEmail { get; set; } = string.Empty;
@@ -58,6 +59,7 @@ public class OrderLineDataModel
 public class OrderDataModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string OrderNumber { get; set; } = string.Empty;
     public Guid CustomerId { get; set; }
     public CustomerDataModel Customer { get; set; } = new();

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using AutoMapper;
 using B2B.BuildingBlocks.Notifications;
+using B2B.BuildingBlocks.Security;
 using Catalog.Service.DataModels;
 using Catalog.Service.Entities;
 using Catalog.Service.Persistence;
@@ -56,8 +57,10 @@ public interface ICatalogService
 public sealed class CatalogCrudService(
     CatalogDbContext dbContext,
     IMapper autoMapper,
-    IEmailNotificationService emailNotificationService) : ICatalogService
+    IEmailNotificationService emailNotificationService,
+    ITenantContext? tenantContext = null) : ICatalogService
 {
+    private readonly ITenantContext _tenantContext = tenantContext ?? new AsyncLocalTenantContext();
     private static readonly Regex BasicEmailRegex = new(
         @"^[^@\s]+@[^@\s]+\.[^@\s]+$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
@@ -74,7 +77,7 @@ public sealed class CatalogCrudService(
 
         var normalizedSku = model.Sku;
         var skuExists = await dbContext.Products
-            .AnyAsync(p => p.Sku.ToLower() == normalizedSku.ToLower(), ct);
+            .AnyAsync(p => p.TenantId == dbContext.CurrentTenantId && p.Sku.ToLower() == normalizedSku.ToLower(), ct);
 
         if (skuExists)
         {
@@ -95,6 +98,13 @@ public sealed class CatalogCrudService(
         entity.ArchivedAtUtc = null;
         entity.CreatedAtUtc = now;
         entity.UpdatedAtUtc = now;
+        entity.IsSharedWithGroup = model.IsSharedWithGroup;
+
+        if (entity.IsSharedWithGroup &&
+            (categoryEntity.TenantId == Guid.Empty || categoryEntity.TenantId == dbContext.CurrentTenantId))
+        {
+            categoryEntity.IsSharedWithGroup = true;
+        }
 
         SyncPrimaryBulkFieldsFromTiers(entity, resolvedTiers);
 
@@ -102,16 +112,24 @@ public sealed class CatalogCrudService(
         {
             var tierEntity = autoMapper.Map<VolumePriceTierDataModel, ProductVolumePriceTierEntity>(tier);
             tierEntity.ProductId = entity.Id;
+            tierEntity.IsSharedWithGroup = entity.IsSharedWithGroup;
             entity.VolumePriceTiers.Add(tierEntity);
         }
 
         foreach (var tagEntity in resolvedTags)
         {
+            if (entity.IsSharedWithGroup &&
+                (tagEntity.TenantId == Guid.Empty || tagEntity.TenantId == dbContext.CurrentTenantId))
+            {
+                tagEntity.IsSharedWithGroup = true;
+            }
+
             entity.TagAssignments.Add(new ProductTagAssignmentEntity
             {
                 ProductId = entity.Id,
                 TagId = tagEntity.Id,
                 Tag = tagEntity,
+                IsSharedWithGroup = entity.IsSharedWithGroup,
                 AssignedAtUtc = now
             });
         }
@@ -132,10 +150,13 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(model.Id, ct);
             throw new CatalogDomainException(
                 "PRODUCT_NOT_FOUND",
                 $"Catalog product {model.Id} was not found.");
         }
+
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog product {model.Id}");
 
         var categoryEntity = await ResolveOrCreateCategoryAsync(model.CategoryId, model.CategoryName, ct);
         model.Sku = entity.Sku;
@@ -172,6 +193,7 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
@@ -181,6 +203,8 @@ public sealed class CatalogCrudService(
                 "PRODUCT_ARCHIVED",
                 $"Catalog product '{entity.Sku}' is already archived.");
         }
+
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog product {productId}");
 
         var now = DateTime.UtcNow;
         entity.IsArchived = true;
@@ -198,6 +222,7 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
@@ -207,6 +232,8 @@ public sealed class CatalogCrudService(
                 "PRODUCT_NOT_ARCHIVED",
                 $"Catalog product '{entity.Sku}' is not archived.");
         }
+
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog product {productId}");
 
         entity.IsArchived = false;
         entity.ArchivedAtUtc = null;
@@ -282,7 +309,13 @@ public sealed class CatalogCrudService(
         }
 
         var entity = await query.FirstOrDefaultAsync(ct);
-        return entity is null ? null : MapProductEntityToDto(entity);
+        if (entity is null)
+        {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
+            return null;
+        }
+
+        return MapProductEntityToDto(entity);
     }
 
     public async Task<CatalogProductDto?> GetProductBySkuAsync(
@@ -488,8 +521,11 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureCategoryNotInOtherTenantAsync(model.Id, ct);
             throw new CatalogDomainException("CATEGORY_NOT_FOUND", $"Catalog category {model.Id} was not found.");
         }
+
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog category {model.Id}");
 
         var duplicate = await dbContext.Categories
             .AnyAsync(c => c.Id != model.Id && (c.Name.ToLower() == model.Name.ToLower() || c.Slug == model.Slug), ct);
@@ -519,8 +555,11 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureCategoryNotInOtherTenantAsync(categoryId, ct);
             throw new CatalogDomainException("CATEGORY_NOT_FOUND", $"Catalog category {categoryId} was not found.");
         }
+
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog category {categoryId}");
 
         if (entity.Products.Count > 0)
         {
@@ -565,6 +604,7 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureCategoryNotInOtherTenantAsync(categoryId, ct);
             return null;
         }
 
@@ -609,8 +649,11 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductTagNotInOtherTenantAsync(tagId, ct);
             throw new CatalogDomainException("PRODUCT_TAG_NOT_FOUND", $"Product tag {tagId} was not found.");
         }
+
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"product tag {tagId}");
 
         dbContext.ProductTags.Remove(entity);
         await dbContext.SaveChangesAsync(ct);
@@ -644,6 +687,7 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductTagNotInOtherTenantAsync(tagId, ct);
             return null;
         }
 
@@ -658,12 +702,14 @@ public sealed class CatalogCrudService(
 
         if (productEntity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
         var tagEntity = await dbContext.ProductTags.FirstOrDefaultAsync(t => t.Id == tagId, ct);
         if (tagEntity is null)
         {
+            await EnsureProductTagNotInOtherTenantAsync(tagId, ct);
             throw new CatalogDomainException("PRODUCT_TAG_NOT_FOUND", $"Product tag {tagId} was not found.");
         }
 
@@ -692,6 +738,7 @@ public sealed class CatalogCrudService(
 
         if (productEntity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
@@ -727,10 +774,12 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
         var validated = ValidateExplicitTiers(tiers, entity.UnitPriceHt);
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog product {productId}");
         ReplaceVolumePriceTiers(entity, validated);
         entity.UpdatedAtUtc = DateTime.UtcNow;
 
@@ -843,6 +892,7 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
@@ -852,6 +902,8 @@ public sealed class CatalogCrudService(
                 "PRODUCT_ARCHIVED",
                 $"Cannot restock archived product '{entity.Sku}'. Unarchive it first.");
         }
+
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog product {productId}");
 
         var previousAvailableStock = entity.AvailableStock;
         entity.AvailableStock += quantityAdded;
@@ -889,11 +941,13 @@ public sealed class CatalogCrudService(
 
         if (entity is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
         var previousAvailableStock = entity.AvailableStock;
         var delta = newAvailableStock - previousAvailableStock;
+        EnsureCanMutateCatalogEntity(entity.TenantId, entity.TenantGroupId, $"catalog product {productId}");
         entity.AvailableStock = newAvailableStock;
         entity.UpdatedAtUtc = DateTime.UtcNow;
 
@@ -925,6 +979,7 @@ public sealed class CatalogCrudService(
 
         if (product is null)
         {
+            await EnsureProductNotInOtherTenantAsync(productId, ct);
             throw new CatalogDomainException("PRODUCT_NOT_FOUND", $"Catalog product {productId} was not found.");
         }
 
@@ -1151,6 +1206,7 @@ public sealed class CatalogCrudService(
             Name = "Datacenter Infrastructure",
             Slug = "datacenter-infrastructure",
             Description = "High-density server racks, cabinets, and liquid cooling hardware.",
+            IsSharedWithGroup = true,
             CreatedAtUtc = now
         };
 
@@ -1160,6 +1216,7 @@ public sealed class CatalogCrudService(
             Name = "Networking",
             Slug = "networking",
             Description = "Enterprise fiber switches, optical transceivers, and core routers.",
+            IsSharedWithGroup = true,
             CreatedAtUtc = now
         };
 
@@ -1169,6 +1226,7 @@ public sealed class CatalogCrudService(
             Name = "Power & Energy",
             Slug = "power-energy",
             Description = "Industrial double-conversion UPS units and redundant PDUs.",
+            IsSharedWithGroup = true,
             CreatedAtUtc = now
         };
 
@@ -1189,11 +1247,12 @@ public sealed class CatalogCrudService(
             ReservedStock = 2,
             LowStockThreshold = 15,
             UnitWeightKg = 85.0,
+            IsSharedWithGroup = true,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };
-        rack.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = rack.Id, MinQuantity = 5, UnitPriceHt = 2040m });
-        rack.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = rack.Id, MinQuantity = 15, UnitPriceHt = 1890m });
+        rack.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = rack.Id, MinQuantity = 5, UnitPriceHt = 2040m, IsSharedWithGroup = true });
+        rack.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = rack.Id, MinQuantity = 15, UnitPriceHt = 1890m, IsSharedWithGroup = true });
 
         var fiberSwitch = new CatalogProductEntity
         {
@@ -1210,11 +1269,12 @@ public sealed class CatalogCrudService(
             ReservedStock = 0,
             LowStockThreshold = 15,
             UnitWeightKg = 9.5,
+            IsSharedWithGroup = true,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };
-        fiberSwitch.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = fiberSwitch.Id, MinQuantity = 4, UnitPriceHt = 4200m });
-        fiberSwitch.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = fiberSwitch.Id, MinQuantity = 10, UnitPriceHt = 3850m });
+        fiberSwitch.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = fiberSwitch.Id, MinQuantity = 4, UnitPriceHt = 4200m, IsSharedWithGroup = true });
+        fiberSwitch.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = fiberSwitch.Id, MinQuantity = 10, UnitPriceHt = 3850m, IsSharedWithGroup = true });
 
         var ups = new CatalogProductEntity
         {
@@ -1231,11 +1291,12 @@ public sealed class CatalogCrudService(
             ReservedStock = 1,
             LowStockThreshold = 15,
             UnitWeightKg = 42.0,
+            IsSharedWithGroup = true,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };
-        ups.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = ups.Id, MinQuantity = 6, UnitPriceHt = 1650m });
-        ups.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = ups.Id, MinQuantity = 12, UnitPriceHt = 1500m });
+        ups.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = ups.Id, MinQuantity = 6, UnitPriceHt = 1650m, IsSharedWithGroup = true });
+        ups.VolumePriceTiers.Add(new ProductVolumePriceTierEntity { ProductId = ups.Id, MinQuantity = 12, UnitPriceHt = 1500m, IsSharedWithGroup = true });
 
         db.Products.AddRange(rack, fiberSwitch, ups);
         db.SaveChanges();
@@ -1532,5 +1593,65 @@ public sealed class CatalogCrudService(
         }
 
         return trimmed.ToLowerInvariant();
+    }
+
+    private void EnsureCanMutateCatalogEntity(Guid ownerTenantId, Guid? ownerTenantGroupId, string resourceDescription)
+    {
+        if (ownerTenantId == dbContext.CurrentTenantId)
+        {
+            return;
+        }
+
+        if (_tenantContext.IsSuperAdmin)
+        {
+            return;
+        }
+
+        if (_tenantContext.IsGroupAdmin &&
+            ownerTenantGroupId.HasValue &&
+            dbContext.CurrentTenantGroupId.HasValue &&
+            ownerTenantGroupId.Value == dbContext.CurrentTenantGroupId.Value)
+        {
+            return;
+        }
+
+        throw new TenantAccessDeniedException(
+            $"Modifying {resourceDescription} owned by another tenant is forbidden.");
+    }
+
+    private async Task EnsureProductNotInOtherTenantAsync(Guid productId, CancellationToken ct)
+    {
+        var existsInOtherTenant = await dbContext.Products
+            .IgnoreQueryFilters()
+            .AnyAsync(p => p.Id == productId && p.TenantId != dbContext.CurrentTenantId, ct);
+
+        if (existsInOtherTenant)
+        {
+            throw new TenantAccessDeniedException($"Access to catalog product {productId} outside your tenant scope is forbidden.");
+        }
+    }
+
+    private async Task EnsureCategoryNotInOtherTenantAsync(Guid categoryId, CancellationToken ct)
+    {
+        var existsInOtherTenant = await dbContext.Categories
+            .IgnoreQueryFilters()
+            .AnyAsync(c => c.Id == categoryId && c.TenantId != dbContext.CurrentTenantId, ct);
+
+        if (existsInOtherTenant)
+        {
+            throw new TenantAccessDeniedException($"Access to catalog category {categoryId} outside your tenant scope is forbidden.");
+        }
+    }
+
+    private async Task EnsureProductTagNotInOtherTenantAsync(Guid tagId, CancellationToken ct)
+    {
+        var existsInOtherTenant = await dbContext.ProductTags
+            .IgnoreQueryFilters()
+            .AnyAsync(t => t.Id == tagId && t.TenantId != dbContext.CurrentTenantId, ct);
+
+        if (existsInOtherTenant)
+        {
+            throw new TenantAccessDeniedException($"Access to product tag {tagId} outside your tenant scope is forbidden.");
+        }
     }
 }
