@@ -94,6 +94,31 @@ test.describe('B-Lightful Hub — Development Environment Interface (UI) Tests',
     await expect(page.getByTestId('graphql-result')).toContainText('"errors": null');
   });
 
+  test('Orders & Invoicing tab supports partial payment, credit notes & PDF export in Dev Portal', async ({ page }) => {
+    await page.goto('/dev-ui');
+    await expect(page.getByTestId('auth-user-badge')).toContainText('Admin · b-lightful-default');
+
+    await page.getByTestId('tab-orders').click();
+    await expect(page.locator('[data-testid^="invoice-row-"]').first()).toBeVisible();
+
+    // Trigger partial payment, credit note & PDF export on the first unsettled invoice
+    await page.locator('[data-testid^="partial-pay-btn-"]').first().click();
+    await expect(page.getByTestId('invoicing-status')).toContainText('Recorded partial payment');
+
+    await page.locator('[data-testid^="credit-note-btn-"]').first().click();
+    await expect(page.getByTestId('invoicing-status')).toContainText('Credit note CN-2026-');
+    await expect(page.locator('[data-testid^="credit-note-row-"]').first()).toBeVisible();
+
+    // Trigger browser PDF file download using EU country profile
+    await page.getByTestId('invoice-country-format').selectOption('EU');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('[data-testid^="export-pdf-btn-"]').first().click()
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^INV-2026-\d+-EU\.pdf$/);
+    await expect(page.getByTestId('invoicing-status')).toContainText('Downloaded INV-2026-');
+  });
+
   test('Catalog tab displays tags, out-of-stock status, and supports live search, restock & archive/unarchive', async ({ page }) => {
     await page.goto('/dev-ui');
 

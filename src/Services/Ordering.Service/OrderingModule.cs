@@ -2,6 +2,7 @@ namespace Ordering.Service;
 
 using AutoMapper;
 using B2B.BuildingBlocks.Cqrs;
+using B2B.BuildingBlocks.Messaging;
 using B2B.BuildingBlocks.Security;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -60,6 +61,7 @@ public static class OrderingServiceRegistration
         services.AddTransient<ICommandHandler<RecordOrderPaymentCommand, PurchaseOrderDto>, RecordOrderPaymentCommandHandler>();
         services.AddTransient<IQueryHandler<GetPurchaseOrdersQuery, IReadOnlyList<PurchaseOrderDto>>, GetPurchaseOrdersQueryHandler>();
         services.AddTransient<IQueryHandler<GetPurchaseOrderByIdQuery, PurchaseOrderDto?>, GetPurchaseOrderByIdQueryHandler>();
+        services.AddTransient<IIntegrationEventHandler<InvoicePaymentRecordedIntegrationEvent>, InvoicePaymentRecordedOrderHandler>();
         services.AddTransient<OrderingGraphQLResolver>();
 
         return services;

@@ -4,6 +4,7 @@ using B2B.BuildingBlocks.Messaging;
 using B2B.BuildingBlocks.Notifications;
 using B2B.BuildingBlocks.Security;
 using B2B.GraphQL.Gateway.DevEnvironment;
+using B2B.GraphQL.Gateway.Endpoints;
 using B2B.GraphQL.Gateway.GraphQL;
 using B2B.GraphQL.Gateway.Security;
 using Catalog.Service;
@@ -1083,26 +1084,9 @@ app.MapPost("/api/ordering/graphql", async ([FromBody] OrderingGraphQLRequest re
 .WithOpenApi();
 
 // ==========================================
-// 4. INVOICING MICROSERVICE REST ENDPOINTS
+// 4. INVOICING MICROSERVICE REST & GRAPHQL ENDPOINTS
 // ==========================================
-
-app.MapGet("/api/invoicing/invoices", async (ISender sender, CancellationToken ct) =>
-{
-    var invoices = await sender.SendQueryAsync<GetInvoicesQuery, IReadOnlyList<B2BInvoiceDto>>(new GetInvoicesQuery(), ct);
-    return Results.Ok(invoices);
-})
-.RequireAuthorization(B2BPolicies.InvoicingRead)
-.WithName("GetInvoices")
-.WithOpenApi();
-
-app.MapPatch("/api/invoicing/invoices/{id:guid}/pay", async (Guid id, ISender sender, CancellationToken ct) =>
-{
-    var updated = await sender.SendCommandAsync<MarkInvoicePaidCommand, B2BInvoiceDto?>(new MarkInvoicePaidCommand(id), ct);
-    return updated is null ? Results.NotFound() : Results.Ok(updated);
-})
-.RequireAuthorization(B2BPolicies.InvoicingWrite)
-.WithName("MarkInvoicePaid")
-.WithOpenApi();
+app.MapInvoicingEndpoints();
 
 // ==========================================
 // 5. DELIVERY MICROSERVICE REST ENDPOINTS

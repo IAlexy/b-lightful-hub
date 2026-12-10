@@ -367,17 +367,43 @@
       </div>
 
       <div class="card">
-        <h2>Invoices &amp; Shipments</h2>
+        <h2>Invoices, Credit Notes &amp; Shipments</h2>
+        <div class="toolbar">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.85rem; color:var(--muted);">
+            PDF Country Profile:
+            <select id="invoice-country-format" data-testid="invoice-country-format">
+              <option value="FR">FR — France (Factur-X layout)</option>
+              <option value="EU">EU — Intra-Community (Peppol BIS layout)</option>
+              <option value="US">US — Commercial Invoice</option>
+            </select>
+          </label>
+        </div>
+        <div id="invoicing-status" class="status-msg" data-testid="invoicing-status"></div>
         <table>
           <thead>
             <tr>
               <th>Invoice #</th>
               <th>Total TTC</th>
+              <th>Paid / Credited</th>
+              <th>Balance Due</th>
               <th>Status</th>
-              <th>Action</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="invoices-tbody" data-testid="invoices-tbody"></tbody>
+        </table>
+        <br />
+        <h3 style="margin:8px 0; font-size:0.95rem; color:var(--muted);">Credit Notes (Avoirs)</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Credit Note #</th>
+              <th>Invoice #</th>
+              <th>Total TTC</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody id="credit-notes-tbody" data-testid="credit-notes-tbody"></tbody>
         </table>
         <br />
         <table>
@@ -773,14 +799,16 @@
     }
 
     async function loadOrdersAndFulfillment() {
-      const [ordersRes, invoicesRes, shipmentsRes] = await Promise.all([
+      const [ordersRes, invoicesRes, creditNotesRes, shipmentsRes] = await Promise.all([
         apiFetch('/api/ordering/orders'),
         apiFetch('/api/invoicing/invoices'),
+        apiFetch('/api/invoicing/credit-notes'),
         apiFetch('/api/delivery/shipments')
       ]);
 
       const orders = ordersRes.ok ? await ordersRes.json() : [];
       const invoices = invoicesRes.ok ? await invoicesRes.json() : [];
+      const creditNotes = creditNotesRes.ok ? await creditNotesRes.json() : [];
       const shipments = shipmentsRes.ok ? await shipmentsRes.json() : [];
 
       document.getElementById('orders-tbody').innerHTML = orders.map((o) => `
@@ -792,13 +820,35 @@
           <td>${fmtEur(o.totalAmountHt)}</td>
         </tr>`).join('');
 
-      document.getElementById('invoices-tbody').innerHTML = invoices.map((i) => `
+      document.getElementById('invoices-tbody').innerHTML = invoices.map((i) => {
+        const balance = Number(i.balanceDueTtc ?? 0);
+        const halfBalance = Math.max(1, Math.round((balance / 2) * 100) / 100);
+        const canSettle = balance > 0 && i.status !== 'Cancelled' && i.status !== 'Credited';
+        const actions = canSettle
+          ? `<button class="secondary" data-testid="partial-pay-btn-${escapeHtml(i.invoiceNumber)}" onclick="recordPartialPayment('${escapeHtml(i.id)}', ${halfBalance})">Pay 50%</button> ` +
+            `<button class="secondary" data-testid="mark-paid-btn-${escapeHtml(i.invoiceNumber)}" onclick="markPaid('${escapeHtml(i.id)}')">Mark Paid</button> ` +
+            `<button class="secondary" data-testid="credit-note-btn-${escapeHtml(i.invoiceNumber)}" onclick="issueQuickCreditNote('${escapeHtml(i.id)}')">+100€ Credit</button> `
+          : 'Settled ';
+        return `
         <tr data-testid="invoice-row-${escapeHtml(i.invoiceNumber)}">
           <td><code>${escapeHtml(i.invoiceNumber)}</code></td>
           <td>${fmtEur(i.totalTtc)}</td>
-          <td>${escapeHtml(i.status)}</td>
-          <td>${i.status !== 'Paid' ? `<button class="secondary" onclick="markPaid('${escapeHtml(i.id)}')">Mark Paid</button>` : 'Settled'}</td>
-        </tr>`).join('');
+          <td>${fmtEur(i.paidAmountTtc)} / ${fmtEur(i.creditedAmountTtc)}</td>
+          <td><strong>${fmtEur(balance)}</strong></td>
+          <td><span class="badge info">${escapeHtml(i.status)}</span></td>
+          <td>${actions}<button class="secondary" data-testid="export-pdf-btn-${escapeHtml(i.invoiceNumber)}" onclick="exportInvoicePdf('${escapeHtml(i.id)}', '${escapeHtml(i.invoiceNumber)}')">PDF</button></td>
+        </tr>`;
+      }).join('');
+
+      document.getElementById('credit-notes-tbody').innerHTML = creditNotes.length === 0
+        ? '<tr><td colspan="4" style="color:var(--muted);">No credit notes issued yet.</td></tr>'
+        : creditNotes.map((cn) => `
+          <tr data-testid="credit-note-row-${escapeHtml(cn.creditNoteNumber)}">
+            <td><code>${escapeHtml(cn.creditNoteNumber)}</code></td>
+            <td><code>${escapeHtml(cn.invoiceNumber)}</code></td>
+            <td>-${fmtEur(cn.totalTtc)}</td>
+            <td>${escapeHtml(cn.reason)}</td>
+          </tr>`).join('');
 
       document.getElementById('shipments-tbody').innerHTML = shipments.map((s) => `
         <tr data-testid="shipment-row-${escapeHtml(s.trackingNumber)}">
@@ -811,8 +861,78 @@
     }
 
     window.markPaid = async (id) => {
-      await apiFetch(`/api/invoicing/invoices/${id}/pay`, { method: 'PATCH' });
+      const status = document.getElementById('invoicing-status');
+      const res = await apiFetch(`/api/invoicing/invoices/${id}/pay`, { method: 'PATCH' });
+      if (res.ok) {
+        const updated = await res.json();
+        status.className = 'status-msg ok';
+        status.textContent = `Invoice ${updated.invoiceNumber} marked Paid.`;
+      } else {
+        status.className = 'status-msg err';
+        status.textContent = `Failed to mark invoice paid (${res.status}).`;
+      }
       await Promise.all([loadDashboard(), loadOrdersAndFulfillment()]);
+    };
+
+    window.recordPartialPayment = async (id, amountTtc) => {
+      const status = document.getElementById('invoicing-status');
+      const res = await apiFetch(`/api/invoicing/invoices/${id}/payments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId: id, amountTtc, paymentMethod: 'BankTransfer', reference: 'DEV-UI-PARTIAL' })
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        status.className = 'status-msg ok';
+        status.textContent = `Recorded partial payment on ${updated.invoiceNumber} (Status: ${updated.status}).`;
+      } else {
+        const err = await res.json().catch(() => ({}));
+        status.className = 'status-msg err';
+        status.textContent = err.message || `Failed to record payment (${res.status}).`;
+      }
+      await Promise.all([loadDashboard(), loadOrdersAndFulfillment()]);
+    };
+
+    window.issueQuickCreditNote = async (id) => {
+      const status = document.getElementById('invoicing-status');
+      const res = await apiFetch(`/api/invoicing/invoices/${id}/credit-notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId: id, amountHt: 100, reason: 'Commercial B2B goodwill credit' })
+      });
+      if (res.ok) {
+        const cn = await res.json();
+        status.className = 'status-msg ok';
+        status.textContent = `Credit note ${cn.creditNoteNumber} issued for ${cn.invoiceNumber}.`;
+      } else {
+        const err = await res.json().catch(() => ({}));
+        status.className = 'status-msg err';
+        status.textContent = err.message || `Failed to issue credit note (${res.status}).`;
+      }
+      await Promise.all([loadDashboard(), loadOrdersAndFulfillment()]);
+    };
+
+    window.exportInvoicePdf = async (id, invoiceNumber) => {
+      const status = document.getElementById('invoicing-status');
+      const country = document.getElementById('invoice-country-format')?.value || 'FR';
+      const res = await apiFetch(`/api/invoicing/invoices/${id}/document?format=pdf&country=${encodeURIComponent(country)}`);
+      if (res.ok) {
+        const blob = await res.blob();
+        const fileName = `${invoiceNumber}-${country}.pdf`;
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        status.className = 'status-msg ok';
+        status.textContent = `Downloaded ${fileName} (${blob.size} bytes).`;
+      } else {
+        status.className = 'status-msg err';
+        status.textContent = `Failed to export PDF (${res.status}).`;
+      }
     };
 
     window.advanceShipment = async (id) => {

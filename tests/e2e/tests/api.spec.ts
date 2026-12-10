@@ -524,4 +524,67 @@ test.describe('B-Lightful Hub — Development Environment API Tests', () => {
     expect(gql.data.categories.length).toBeGreaterThanOrEqual(6);
     expect(gql.data.productTags.length).toBeGreaterThanOrEqual(5);
   });
+
+  test('Invoicing v1 supports partial payments synced with Ordering, automatic Credit Notes on cancel, summary & PDF export', async ({ request }) => {
+    const headers = await getAuthHeaders(request, 'admin@b-lightful.io', 'Admin123!');
+
+    // 1. Place order -> invoice issued with lines -> partial payment syncs to Ordering & blocks cancellation
+    const orderRes = await request.post('/api/ordering/orders', {
+      headers,
+      data: {
+        buyerCompanyName: 'Playwright Invoicing Corp',
+        buyerVatNumber: 'FR33445566778',
+        paymentTermsDays: 30,
+        shippingDestination: 'Nice Tech Park, 06000 France',
+        items: [{ sku: 'FW-EDGE-40G', quantity: 2 }],
+        autoConfirm: true
+      }
+    });
+    expect(orderRes.status()).toBe(201);
+    const order = await orderRes.json();
+
+    const invoices = await (await request.get('/api/invoicing/invoices', { headers })).json();
+    const invoice = invoices.find((i: { orderId: string }) => i.orderId === order.id);
+    expect(invoice).toBeTruthy();
+    expect(invoice.status).toBe('Issued');
+
+    const partialRes = await request.post(`/api/invoicing/invoices/${invoice.id}/payments`, {
+      headers,
+      data: { invoiceId: invoice.id, amountTtc: 500, paymentMethod: 'BankTransfer', reference: 'E2E-WIRE-1' }
+    });
+    expect(partialRes.status()).toBe(200);
+    const updatedInvoice = await partialRes.json();
+    expect(updatedInvoice.status).toBe('PartiallyPaid');
+    expect(updatedInvoice.paidAmountTtc).toBe(500);
+
+    // Ordering received the payment sync -> cancelling the order is blocked with 409 ORDER_PARTIALLY_PAID
+    const blockedCancel = await request.delete(`/api/ordering/orders/${order.id}`, { headers });
+    expect(blockedCancel.status()).toBe(409);
+
+    // 2. Manual credit note + PDF export + summary
+    const cnRes = await request.post(`/api/invoicing/invoices/${invoice.id}/credit-notes`, {
+      headers,
+      data: { invoiceId: invoice.id, amountHt: 100, reason: 'E2E commercial discount' }
+    });
+    expect(cnRes.status()).toBe(201);
+    const cn = await cnRes.json();
+    expect(cn.creditNoteNumber).toMatch(/^CN-2026-/);
+
+    const profilesRes = await request.get('/api/invoicing/compliance-profiles', { headers });
+    expect(profilesRes.status()).toBe(200);
+    const profiles = await profilesRes.json();
+    expect(profiles.some((p: { countryCode: string }) => p.countryCode === 'FR')).toBe(true);
+    expect(profiles.some((p: { countryCode: string }) => p.countryCode === 'EU')).toBe(true);
+
+    const pdfRes = await request.get(`/api/invoicing/invoices/${invoice.id}/document?format=pdf&country=FR`, { headers });
+    expect(pdfRes.status()).toBe(200);
+    expect(pdfRes.headers()['content-type']).toContain('application/pdf');
+    expect(pdfRes.headers()['content-disposition']).toContain(`${invoice.invoiceNumber}-FR.pdf`);
+    expect((await pdfRes.body()).toString('ascii')).toContain('%PDF-1.4');
+
+    const summaryRes = await request.get('/api/invoicing/summary', { headers });
+    expect(summaryRes.status()).toBe(200);
+    const summary = await summaryRes.json();
+    expect(summary.totalCreditNotes).toBeGreaterThanOrEqual(1);
+  });
 });
