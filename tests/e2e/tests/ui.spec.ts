@@ -131,4 +131,52 @@ test.describe('B-Lightful Hub — Development Environment Interface (UI) Tests',
     await expect(page.getByTestId('product-status')).toContainText(`Product ${sku} unarchived.`);
     await expect(page.getByTestId(`restock-btn-${sku}`)).toBeVisible();
   });
+
+  test('Auth tab supports Google Sign-In, RBAC enforcement & Multi-Tenant workspace switching', async ({ page }) => {
+    await page.goto('/dev-ui');
+    await expect(page.getByTestId('auth-user-badge')).toContainText('Admin · b-lightful-default');
+
+    // Open Auth, Google SSO & Multi-Tenancy tab
+    await page.getByTestId('tab-auth').click();
+    await expect(page.getByTestId('panel-auth')).toBeVisible();
+
+    // 1. Continue with Google -> instant Customer sign-in
+    const googleEmail = `ui.google.${Date.now()}@enterprise.io`;
+    await page.getByTestId('google-email-input').fill(googleEmail);
+    await page.getByTestId('google-name-input').fill('UI Google Buyer');
+    await page.getByTestId('google-signin-btn').click();
+
+    await expect(page.getByTestId('auth-status')).toContainText(`Google Sign-In succeeded: ${googleEmail}`);
+    await expect(page.getByTestId('auth-user-badge')).toContainText(`Customer · b-lightful-default (Google)`);
+
+    // Customer role cannot view all customers list (RBAC 403 notice shown)
+    await page.getByTestId('tab-customers').click();
+    await expect(page.getByTestId('customers-access-notice')).toContainText('403');
+
+    // 2. Switch to Acme Industrial tenant Admin -> Catalog shows only Acme tenant products
+    await page.getByTestId('tab-auth').click();
+    await page.getByTestId('quick-login-acme').click();
+    await expect(page.getByTestId('auth-user-badge')).toContainText('Admin · acme-industrial');
+
+    await page.getByTestId('tab-catalog').click();
+    await expect(page.getByTestId('catalog-row-ACME-ROBOT-ARM-X1')).toBeVisible();
+    await expect(page.getByTestId('catalog-row-SRV-RACK-42U')).toHaveCount(0);
+
+    // 3. SuperAdmin can use the optional tenant scope filter to inspect Acme tenant from Default session
+    await page.getByTestId('tab-auth').click();
+    await page.getByTestId('quick-login-superadmin').click();
+    await expect(page.getByTestId('superadmin-tenant-filter-card')).toBeVisible();
+    await page.getByTestId('superadmin-tenant-filter').selectOption('22222222-2222-2222-2222-222222222222');
+    await page.getByTestId('superadmin-apply-tenant-btn').click();
+    await expect(page.getByTestId('user-row-admin@acme-industrial.io')).toBeVisible();
+
+    // 4. Helios Buyer sibling tenant sees shared group catalog (SRV-RACK-42U) while keeping its own isolated customers
+    await page.getByTestId('quick-login-helios').click();
+    await expect(page.getByTestId('auth-user-badge')).toContainText('Admin · helios-buyer');
+    await page.getByTestId('tab-catalog').click();
+    await expect(page.getByTestId('catalog-row-SRV-RACK-42U')).toBeVisible();
+    await page.getByTestId('tab-customers').click();
+    await expect(page.getByTestId('customer-row-51234098700099')).toBeVisible();
+    await expect(page.getByTestId('customer-row-42889123456001')).toHaveCount(0);
+  });
 });

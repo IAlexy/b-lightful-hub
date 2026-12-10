@@ -17,7 +17,10 @@ public static class DevEnvironmentEndpoints
                 customers = seedSummary.CustomersCount,
                 orders = seedSummary.OrdersCount,
                 invoices = seedSummary.InvoicesCount,
-                shipments = seedSummary.ShipmentsCount
+                shipments = seedSummary.ShipmentsCount,
+                tenants = seedSummary.TenantsCount,
+                tenantGroups = seedSummary.TenantGroupsCount,
+                users = seedSummary.UsersCount
             },
             timestampUtc = DateTime.UtcNow
         }))

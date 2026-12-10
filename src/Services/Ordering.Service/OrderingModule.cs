@@ -2,9 +2,11 @@ namespace Ordering.Service;
 
 using AutoMapper;
 using B2B.BuildingBlocks.Cqrs;
+using B2B.BuildingBlocks.Security;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ordering.Service.GraphQL;
 using Ordering.Service.Mapping;
 using Ordering.Service.Persistence;
@@ -21,6 +23,7 @@ public static class OrderingServiceRegistration
         this IServiceCollection services,
         string? sqliteConnectionString = null)
     {
+        services.TryAddSingleton<ITenantContext, AsyncLocalTenantContext>();
         services.AddSingleton<OrderingSequenceGenerator>();
 
         // Register AutoMapper with OrderingAutoMapperProfile

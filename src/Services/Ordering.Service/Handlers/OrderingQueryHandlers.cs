@@ -2,6 +2,7 @@ namespace Ordering.Service;
 
 using AutoMapper;
 using B2B.BuildingBlocks.Cqrs;
+using B2B.BuildingBlocks.Security;
 using Microsoft.EntityFrameworkCore;
 using Ordering.Service.DataModels;
 using Ordering.Service.Entities;
@@ -47,6 +48,15 @@ public sealed class GetPurchaseOrderByIdQueryHandler(
 
         if (entity is null)
         {
+            var existsInOtherTenant = await dbContext.Orders
+                .IgnoreQueryFilters()
+                .AnyAsync(o => o.Id == query.OrderId && o.TenantId != dbContext.CurrentTenantId, ct);
+
+            if (existsInOtherTenant)
+            {
+                throw new TenantAccessDeniedException($"Access to purchase order {query.OrderId} outside your tenant scope is forbidden.");
+            }
+
             return null;
         }
 

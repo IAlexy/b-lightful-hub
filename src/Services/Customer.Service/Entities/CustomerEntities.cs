@@ -1,11 +1,14 @@
 namespace Customer.Service.Entities;
 
+using B2B.BuildingBlocks.Security;
+
 /// <summary>
 /// Table 1 ("B2BCustomers"): SQL Database Entity representing a B2B Customer.
 /// </summary>
-public class CustomerProfileEntity
+public class CustomerProfileEntity : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string SirenSiret { get; set; } = string.Empty;
     public string InvoicingAddress { get; set; } = string.Empty;
@@ -28,9 +31,10 @@ public class CustomerProfileEntity
 /// Table 2 ("CustomTags"): SQL Database Entity representing an independent Custom Tag
 /// that can be created on its own and attached to any number of B2B Customers.
 /// </summary>
-public class CustomTagEntity
+public class CustomTagEntity : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Value { get; set; }
     public string Color { get; set; } = "#7C3AED";
@@ -44,8 +48,9 @@ public class CustomTagEntity
 /// Table 3 ("CustomerTagAssignments"): Many-to-Many Association Entity linking
 /// B2BCustomers (CustomerProfileEntity) and independent CustomTags (CustomTagEntity).
 /// </summary>
-public class CustomerTagAssignmentEntity
+public class CustomerTagAssignmentEntity : ITenantScoped
 {
+    public Guid TenantId { get; set; }
     public Guid CustomerId { get; set; }
     public CustomerProfileEntity Customer { get; set; } = null!;
 
@@ -59,8 +64,9 @@ public class CustomerTagAssignmentEntity
 /// Table 4 ("CustomerManualFavorites"): Products manually pinned as frequently reordered favorites by a B2B Customer.
 /// Combined with automatic purchase frequency in GetCustomerFavoriteProducts.
 /// </summary>
-public class CustomerManualFavoriteEntity
+public class CustomerManualFavoriteEntity : ITenantScoped
 {
+    public Guid TenantId { get; set; }
     public Guid CustomerId { get; set; }
     public CustomerProfileEntity Customer { get; set; } = null!;
 
@@ -73,9 +79,10 @@ public class CustomerManualFavoriteEntity
 /// Table 5 ("CustomerWishlistItems"): Curated personal wishlist of products of the customer's taste,
 /// separate from frequently ordered favorite products.
 /// </summary>
-public class CustomerWishlistItemEntity
+public class CustomerWishlistItemEntity : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public Guid CustomerId { get; set; }
     public CustomerProfileEntity Customer { get; set; } = null!;
 

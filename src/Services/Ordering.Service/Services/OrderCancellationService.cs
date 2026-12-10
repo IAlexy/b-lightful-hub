@@ -2,6 +2,7 @@ namespace Ordering.Service;
 
 using AutoMapper;
 using B2B.BuildingBlocks.Messaging;
+using B2B.BuildingBlocks.Security;
 using Microsoft.EntityFrameworkCore;
 using Ordering.Service.DataModels;
 using Ordering.Service.Persistence;
@@ -16,7 +17,8 @@ public interface IOrderCancellationService
 public sealed class OrderCancellationService(
     OrderingDbContext dbContext,
     IEventBus eventBus,
-    IMapper autoMapper) : IOrderCancellationService
+    IMapper autoMapper,
+    ITenantContext? tenantContext = null) : IOrderCancellationService
 {
     public async Task<OrderCancellationResultDto> CancelOrderAsync(
         CancelOrderDataModel cancelModel,
@@ -31,6 +33,7 @@ public sealed class OrderCancellationService(
 
         if (orderEntity is null)
         {
+            await EnsureOrderNotInOtherTenantAsync(cancelModel.OrderId, ct);
             throw new OrderCancellationException(
                 "ORDER_NOT_FOUND",
                 $"Purchase order {cancelModel.OrderId} was not found.");
@@ -62,7 +65,9 @@ public sealed class OrderCancellationService(
                 OrderId: orderEntity.Id,
                 OrderNumber: orderEntity.OrderNumber,
                 Reason: orderDataModel.CancellationReason ?? cancelModel.Reason,
-                ReleasedLines: releasedLines), ct);
+                ReleasedLines: releasedLines,
+                TenantId: tenantContext?.TenantId ?? orderEntity.TenantId,
+                TenantGroupId: tenantContext?.TenantGroupId), ct);
         }
 
         return autoMapper.Map<OrderDataModel, OrderCancellationResultDto>(orderDataModel);
@@ -81,6 +86,7 @@ public sealed class OrderCancellationService(
 
         if (orderEntity is null)
         {
+            await EnsureOrderNotInOtherTenantAsync(cancelLineModel.OrderId, ct);
             throw new OrderCancellationException(
                 "ORDER_NOT_FOUND",
                 $"Purchase order {cancelLineModel.OrderId} was not found.");
@@ -120,7 +126,9 @@ public sealed class OrderCancellationService(
                 OrderNumber: orderEntity.OrderNumber,
                 OrderLineId: removedLine.Id,
                 Reason: cancelLineModel.Reason,
-                ReleasedLine: releasedLinePayload), ct);
+                ReleasedLine: releasedLinePayload,
+                TenantId: tenantContext?.TenantId ?? orderEntity.TenantId,
+                TenantGroupId: tenantContext?.TenantGroupId), ct);
         }
 
         var resultDto = autoMapper.Map<OrderDataModel, OrderCancellationResultDto>(orderDataModel);
@@ -144,6 +152,7 @@ public sealed class OrderCancellationService(
 
         if (orderEntity is null)
         {
+            await EnsureOrderNotInOtherTenantAsync(orderId, ct);
             throw new OrderCancellationException("ORDER_NOT_FOUND", $"Purchase order {orderId} was not found.");
         }
 
@@ -161,5 +170,17 @@ public sealed class OrderCancellationService(
 
         var dataModel = autoMapper.Map<Ordering.Service.Entities.OrderEntity, OrderDataModel>(orderEntity);
         return autoMapper.Map<OrderDataModel, PurchaseOrderDto>(dataModel);
+    }
+
+    private async Task EnsureOrderNotInOtherTenantAsync(Guid orderId, CancellationToken ct)
+    {
+        var existsInOtherTenant = await dbContext.Orders
+            .IgnoreQueryFilters()
+            .AnyAsync(o => o.Id == orderId && o.TenantId != dbContext.CurrentTenantId, ct);
+
+        if (existsInOtherTenant)
+        {
+            throw new TenantAccessDeniedException($"Access to purchase order {orderId} outside your tenant scope is forbidden.");
+        }
     }
 }

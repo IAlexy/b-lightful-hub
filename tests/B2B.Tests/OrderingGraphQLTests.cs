@@ -169,6 +169,7 @@ public class OrderingGraphQLTests : IClassFixture<WebApplicationFactory<Program>
     public async Task Ordering_Http_GraphQL_Endpoints_Should_Create_And_Query_Order_By_Id()
     {
         using var client = _factory.CreateClient();
+        await client.AuthenticateAsDefaultAdminAsync();
 
         // 1. Create order via Ordering Subgraph HTTP endpoint (/api/ordering/graphql)
         var createReq = new OrderingGraphQLRequest(

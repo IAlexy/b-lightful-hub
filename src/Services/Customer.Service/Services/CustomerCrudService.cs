@@ -2,6 +2,7 @@ namespace Customer.Service.Services;
 
 using AutoMapper;
 using B2B.BuildingBlocks.Cqrs;
+using B2B.BuildingBlocks.Security;
 using Catalog.Service;
 using Catalog.Service.Services;
 using Customer.Service.DataModels;
@@ -142,7 +143,13 @@ public sealed class CustomerCrudService(
             .ThenInclude(a => a.Tag)
             .FirstOrDefaultAsync(c => c.Id == customerId, ct);
 
-        return entity is null ? null : MapCustomerEntityToDto(entity);
+        if (entity is null)
+        {
+            await EnsureCustomerNotInOtherTenantAsync(customerId, ct);
+            return null;
+        }
+
+        return MapCustomerEntityToDto(entity);
     }
 
     public async Task<B2BCustomerDto> UpdateCustomerAsync(
@@ -159,6 +166,7 @@ public sealed class CustomerCrudService(
 
         if (existing is null)
         {
+            await EnsureCustomerNotInOtherTenantAsync(customerModel.Id, ct);
             throw new CustomerDomainException(
                 "CUSTOMER_NOT_FOUND",
                 $"Customer {customerModel.Id} was not found.");
@@ -219,6 +227,7 @@ public sealed class CustomerCrudService(
 
         if (existing is null)
         {
+            await EnsureCustomerNotInOtherTenantAsync(customerId, ct);
             throw new CustomerDomainException(
                 "CUSTOMER_NOT_FOUND",
                 $"Customer {customerId} was not found.");
@@ -281,6 +290,7 @@ public sealed class CustomerCrudService(
         var entity = await dbContext.CustomTags.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tagId, ct);
         if (entity is null)
         {
+            await EnsureTagNotInOtherTenantAsync(tagId, ct);
             return null;
         }
 
@@ -293,6 +303,7 @@ public sealed class CustomerCrudService(
         var entity = await dbContext.CustomTags.FirstOrDefaultAsync(t => t.Id == tagId, ct);
         if (entity is null)
         {
+            await EnsureTagNotInOtherTenantAsync(tagId, ct);
             throw new CustomerDomainException("TAG_NOT_FOUND", $"Custom tag {tagId} was not found.");
         }
 
@@ -314,6 +325,7 @@ public sealed class CustomerCrudService(
 
         if (customer is null)
         {
+            await EnsureCustomerNotInOtherTenantAsync(assignmentModel.CustomerId, ct);
             throw new CustomerDomainException(
                 "CUSTOMER_NOT_FOUND",
                 $"Customer {assignmentModel.CustomerId} was not found.");
@@ -322,6 +334,7 @@ public sealed class CustomerCrudService(
         var tag = await dbContext.CustomTags.FirstOrDefaultAsync(t => t.Id == assignmentModel.TagId, ct);
         if (tag is null)
         {
+            await EnsureTagNotInOtherTenantAsync(assignmentModel.TagId, ct);
             throw new CustomerDomainException(
                 "TAG_NOT_FOUND",
                 $"Custom tag {assignmentModel.TagId} was not found.");
@@ -867,12 +880,37 @@ public sealed class CustomerCrudService(
 
         if (customer is null)
         {
+            await EnsureCustomerNotInOtherTenantAsync(customerId, ct);
             throw new CustomerDomainException(
                 "CUSTOMER_NOT_FOUND",
                 $"Customer {customerId} was not found.");
         }
 
         return customer;
+    }
+
+    private async Task EnsureCustomerNotInOtherTenantAsync(Guid customerId, CancellationToken ct)
+    {
+        var existsInOtherTenant = await dbContext.Customers
+            .IgnoreQueryFilters()
+            .AnyAsync(c => c.Id == customerId && c.TenantId != dbContext.CurrentTenantId, ct);
+
+        if (existsInOtherTenant)
+        {
+            throw new TenantAccessDeniedException($"Access to customer {customerId} outside your tenant scope is forbidden.");
+        }
+    }
+
+    private async Task EnsureTagNotInOtherTenantAsync(Guid tagId, CancellationToken ct)
+    {
+        var existsInOtherTenant = await dbContext.CustomTags
+            .IgnoreQueryFilters()
+            .AnyAsync(t => t.Id == tagId && t.TenantId != dbContext.CurrentTenantId, ct);
+
+        if (existsInOtherTenant)
+        {
+            throw new TenantAccessDeniedException($"Access to custom tag {tagId} outside your tenant scope is forbidden.");
+        }
     }
 
     private static bool MatchesCustomer(

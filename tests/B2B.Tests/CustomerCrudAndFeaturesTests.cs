@@ -327,6 +327,7 @@ public class CustomerCrudAndFeaturesTests
     {
         await using var factory = new WebApplicationFactory<Program>();
         using var client = factory.CreateClient();
+        await client.AuthenticateAsDefaultAdminAsync();
 
         // 1. Create an independent Custom Tag via POST /api/customers/tags
         var createTagResp = await client.PostAsJsonAsync("/api/customers/tags",

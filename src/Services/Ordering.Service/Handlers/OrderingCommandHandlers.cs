@@ -3,6 +3,7 @@ namespace Ordering.Service;
 using AutoMapper;
 using B2B.BuildingBlocks.Cqrs;
 using B2B.BuildingBlocks.Messaging;
+using B2B.BuildingBlocks.Security;
 using Catalog.Service.DataModels;
 using Catalog.Service.Services;
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +16,8 @@ public sealed class CreatePurchaseOrderCommandHandler(
     OrderingSequenceGenerator sequenceGenerator,
     ICatalogService catalogService,
     IEventBus eventBus,
-    IMapper autoMapper) : ICommandHandler<CreatePurchaseOrderCommand, PurchaseOrderDto>
+    IMapper autoMapper,
+    ITenantContext? tenantContext = null) : ICommandHandler<CreatePurchaseOrderCommand, PurchaseOrderDto>
 {
     public async Task<PurchaseOrderDto> HandleAsync(CreatePurchaseOrderCommand command, CancellationToken ct = default)
     {
@@ -130,7 +132,9 @@ public sealed class CreatePurchaseOrderCommandHandler(
                 orderEntity.PaymentTermsDays,
                 orderEntity.ShippingDestination,
                 orderEntity.TotalAmountHt,
-                eventLines), ct);
+                eventLines,
+                TenantId: tenantContext?.TenantId ?? orderEntity.TenantId,
+                TenantGroupId: tenantContext?.TenantGroupId), ct);
         }
 
         // 6. Map persisted SQL Entity -> DataModel -> DTO via AutoMapper

@@ -2,6 +2,7 @@ namespace B2B.GraphQL.Gateway.GraphQL;
 
 using System.Text.Json;
 using B2B.BuildingBlocks.Cqrs;
+using B2B.BuildingBlocks.Security;
 using Catalog.Service;
 using Catalog.Service.GraphQL;
 using Customer.Service;
@@ -39,7 +40,8 @@ public sealed record FederatedOrderNode(
     int TotalUnits,
     IReadOnlyList<PurchaseOrderLineDto> Lines,
     B2BInvoiceDto? Invoice,
-    B2BShipmentDto? Shipment);
+    B2BShipmentDto? Shipment,
+    Guid TenantId = default);
 
 public sealed record B2BDashboardMetrics(
     int TotalProducts,
@@ -50,8 +52,11 @@ public sealed record B2BDashboardMetrics(
     decimal TotalInvoicedTtc,
     int ActiveShipments);
 
-public sealed class B2BFederatedGraphQLService(ISender sender)
+public sealed class B2BFederatedGraphQLService(
+    ISender sender,
+    ITenantContext? tenantContext = null)
 {
+    private readonly ITenantContext _tenantContext = tenantContext ?? new AsyncLocalTenantContext();
     public const string SdlSchema = """
         schema {
           query: Query
@@ -133,6 +138,10 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
             }
 
             return await ExecuteQueryAsync(q, vars, ct);
+        }
+        catch (TenantAccessDeniedException ex)
+        {
+            return new GraphQLResponse(null, [new GraphQLError($"{ex.ErrorCode}: {ex.Message}")]);
         }
         catch (Exception ex)
         {
@@ -223,6 +232,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(queryText, "customers"))
         {
+            EnsureRole("customers", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin);
             var search = TryGetStringVar(vars, "search");
             var tag = TryGetStringVar(vars, "tag");
             data["customers"] = await sender.SendQueryAsync<GetB2BCustomersQuery, IReadOnlyList<B2BCustomerDto>>(
@@ -348,6 +358,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "createCatalogProduct"))
         {
+            EnsureRole("createCatalogProduct", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Supplier);
             var cmd = new CreateCatalogProductCommand(
                 Sku: TryGetStringVar(vars, "sku") ?? "NEW-SKU-01",
                 Name: TryGetStringVar(vars, "name") ?? "New B2B Equipment",
@@ -369,6 +380,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "createCustomer"))
         {
+            EnsureRole("createCustomer", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin);
             var cmd = new CreateB2BCustomerCommand(
                 Name: TryGetStringVar(vars, "name") ?? string.Empty,
                 SirenSiret: TryGetStringVar(vars, "sirenSiret") ?? string.Empty,
@@ -385,6 +397,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "updateCustomer"))
         {
+            EnsureRole("updateCustomer", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin);
             var cidStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
             if (!Guid.TryParse(cidStr, out var cid))
             {
@@ -408,6 +421,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "deleteCustomer"))
         {
+            EnsureRole("deleteCustomer", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin);
             var cidStr = TryGetStringVar(vars, "customerId") ?? TryGetStringVar(vars, "id");
             if (!Guid.TryParse(cidStr, out var cid))
             {
@@ -420,6 +434,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "createPurchaseOrder") || ContainsRootField(mutationText, "createOrder"))
         {
+            EnsureRole("createPurchaseOrder", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Customer);
             var items = ParseOrderLineRequests(vars);
             var cmd = new CreatePurchaseOrderCommand(
                 BuyerCompanyName: TryGetStringVar(vars, "buyerCompanyName") ?? "Enterprise Corp SAS",
@@ -445,6 +460,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "cancelOrder"))
         {
+            EnsureRole("cancelOrder", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Customer);
             var orderIdStr = TryGetStringVar(vars, "orderId") ?? TryGetStringVar(vars, "id");
             if (!Guid.TryParse(orderIdStr, out var orderId))
             {
@@ -458,6 +474,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "cancelOrderLine"))
         {
+            EnsureRole("cancelOrderLine", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Customer);
             var orderIdStr = TryGetStringVar(vars, "orderId");
             var lineIdStr = TryGetStringVar(vars, "lineId") ?? TryGetStringVar(vars, "orderLineId");
             if (!Guid.TryParse(orderIdStr, out var orderId) || !Guid.TryParse(lineIdStr, out var lineId))
@@ -472,6 +489,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "markInvoicePaid"))
         {
+            EnsureRole("markInvoicePaid", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin);
             var invoiceIdStr = TryGetStringVar(vars, "invoiceId");
             if (Guid.TryParse(invoiceIdStr, out var invoiceId))
             {
@@ -482,6 +500,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "advanceShipmentStatus"))
         {
+            EnsureRole("advanceShipmentStatus", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Supplier);
             var shipmentIdStr = TryGetStringVar(vars, "shipmentId");
             if (Guid.TryParse(shipmentIdStr, out var shipmentId))
             {
@@ -506,6 +525,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
     {
         if (ContainsRootField(mutationText, "archiveCatalogProduct"))
         {
+            EnsureRole("archiveCatalogProduct", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Supplier);
             var pid = ParseRequiredGuid(vars, "productId", "id", "archiveCatalogProduct");
             data["archiveCatalogProduct"] = await sender.SendCommandAsync<ArchiveCatalogProductCommand, CatalogProductDto>(
                 new ArchiveCatalogProductCommand(pid), ct);
@@ -513,6 +533,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "unarchiveCatalogProduct"))
         {
+            EnsureRole("unarchiveCatalogProduct", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Supplier);
             var pid = ParseRequiredGuid(vars, "productId", "id", "unarchiveCatalogProduct");
             data["unarchiveCatalogProduct"] = await sender.SendCommandAsync<UnarchiveCatalogProductCommand, CatalogProductDto>(
                 new UnarchiveCatalogProductCommand(pid), ct);
@@ -520,6 +541,7 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
 
         if (ContainsRootField(mutationText, "restockCatalogProduct"))
         {
+            EnsureRole("restockCatalogProduct", B2BRoles.SuperAdmin, B2BRoles.GroupAdmin, B2BRoles.Admin, B2BRoles.Supplier);
             var pid = ParseRequiredGuid(vars, "productId", "id", "restockCatalogProduct");
             var qty = TryGetIntVar(vars, "quantityAdded", 0);
             data["restockCatalogProduct"] = await sender.SendCommandAsync<RestockCatalogProductCommand, RestockResultDto>(
@@ -608,7 +630,22 @@ public sealed class B2BFederatedGraphQLService(ISender sender)
             order.TotalUnits,
             order.Lines,
             invoice,
-            shipment);
+            shipment,
+            order.TenantId);
+    }
+
+    private void EnsureRole(string operationName, params string[] allowedRoles)
+    {
+        if (!_tenantContext.IsAuthenticated)
+        {
+            return;
+        }
+
+        if (!_tenantContext.IsInRole(allowedRoles))
+        {
+            throw new UnauthorizedAccessException(
+                $"FORBIDDEN: Role '{_tenantContext.Role ?? "Unknown"}' is not permitted to execute '{operationName}'.");
+        }
     }
 
     private static bool ContainsRootField(string query, string fieldName) =>

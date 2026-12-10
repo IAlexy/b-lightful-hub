@@ -15,7 +15,8 @@ public sealed record ProductTagDto(
     Guid Id,
     string Name,
     string? Value,
-    string Color);
+    string Color,
+    Guid TenantId = default);
 
 /// <summary>
 /// Input model for defining a B2B multi-tier volume pricing bracket.
@@ -42,7 +43,8 @@ public sealed record CatalogCategoryDto(
     string Slug,
     string? Description,
     int ProductCount,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    Guid TenantId = default);
 
 /// <summary>
 /// Output DTO representing a B2B Catalog Product.
@@ -72,7 +74,10 @@ public sealed record CatalogProductDto(
     IReadOnlyList<ProductTagDto>? Tags = null,
     DateTime? CreatedAtUtc = null,
     DateTime? UpdatedAtUtc = null,
-    DateTime? ArchivedAtUtc = null);
+    DateTime? ArchivedAtUtc = null,
+    Guid TenantId = default,
+    Guid? TenantGroupId = null,
+    bool IsSharedWithGroup = false);
 
 /// <summary>
 /// Result DTO for checking whether a requested quantity of a product can be added/ordered,
@@ -104,7 +109,8 @@ public sealed record StockRefillAlertDto(
     string Email,
     bool IsNotified,
     DateTime CreatedAtUtc,
-    DateTime? NotifiedAtUtc);
+    DateTime? NotifiedAtUtc,
+    Guid TenantId = default);
 
 /// <summary>
 /// Output DTO returned by Restock / Stock Adjustment operations, reporting any back-in-stock

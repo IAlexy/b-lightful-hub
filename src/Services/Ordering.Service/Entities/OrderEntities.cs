@@ -1,12 +1,15 @@
 namespace Ordering.Service.Entities;
 
+using B2B.BuildingBlocks.Security;
+
 /// <summary>
 /// SQL Database Entity representing a B2B Customer Company (1 Customer -> N Orders).
 /// Mapped to the "Customers" table via EF Core.
 /// </summary>
-public class CustomerEntity
+public class CustomerEntity : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string CompanyName { get; set; } = string.Empty;
     public string VatNumber { get; set; } = string.Empty;
     public string ContactEmail { get; set; } = string.Empty;
@@ -21,9 +24,10 @@ public class CustomerEntity
 /// SQL Database Entity representing a B2B Purchase Order (1 Order -> N OrderLines, belongs to 1 Customer).
 /// Mapped to the "Orders" table via EF Core.
 /// </summary>
-public class OrderEntity
+public class OrderEntity : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
     public string OrderNumber { get; set; } = string.Empty;
 
     // Foreign Key & Navigation to CustomerEntity
@@ -48,9 +52,10 @@ public class OrderEntity
 /// SQL Database Entity representing an individual line item of a B2B Order.
 /// Mapped to the "OrderLines" table via EF Core.
 /// </summary>
-public class OrderLineEntity
+public class OrderLineEntity : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
 
     // Foreign Key & Navigation to OrderEntity
     public Guid OrderId { get; set; }

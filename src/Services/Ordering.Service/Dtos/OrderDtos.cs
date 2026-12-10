@@ -5,7 +5,8 @@ public sealed record CustomerDto(
     string CompanyName,
     string VatNumber,
     string ContactEmail,
-    string BillingAddress);
+    string BillingAddress,
+    Guid TenantId = default);
 
 public sealed record PurchaseOrderLineDto(
     Guid Id,
@@ -33,7 +34,8 @@ public sealed record PurchaseOrderDto(
     string PaymentStatus = "Unpaid",
     decimal PaidAmountHt = 0m,
     string? CancellationReason = null,
-    DateTime? CancelledAtUtc = null);
+    DateTime? CancelledAtUtc = null,
+    Guid TenantId = default);
 
 public sealed record OrderSummaryDto(
     Guid Id,

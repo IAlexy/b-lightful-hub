@@ -68,7 +68,8 @@ public sealed class CatalogAutoMapperProfile : Profile
             .ForMember(d => d.LowStockThreshold, opt => opt.MapFrom(s => s.LowStockThreshold))
             .ForMember(d => d.VolumePriceTiers, opt => opt.MapFrom(s => s.VolumePriceTiers ?? Array.Empty<VolumePriceTierInput>()))
             .ForMember(d => d.TagIds, opt => opt.MapFrom(s => s.TagIds != null ? s.TagIds.ToList() : new List<Guid>()))
-            .ForMember(d => d.Tags, opt => opt.MapFrom(s => s.Tags ?? Array.Empty<ProductTagInput>()));
+            .ForMember(d => d.Tags, opt => opt.MapFrom(s => s.Tags ?? Array.Empty<ProductTagInput>()))
+            .ForMember(d => d.IsSharedWithGroup, opt => opt.MapFrom(s => s.IsSharedWithGroup));
 
         CreateMap<UpdateCatalogProductCommand, CatalogProductDataModel>()
             .ForMember(d => d.Id, opt => opt.MapFrom(s => s.ProductId))
@@ -79,7 +80,8 @@ public sealed class CatalogAutoMapperProfile : Profile
             .ForMember(d => d.LowStockThreshold, opt => opt.MapFrom(s => s.LowStockThreshold))
             .ForMember(d => d.VolumePriceTiers, opt => opt.MapFrom(s => s.VolumePriceTiers ?? Array.Empty<VolumePriceTierInput>()))
             .ForMember(d => d.TagIds, opt => opt.MapFrom(s => s.TagIds != null ? s.TagIds.ToList() : new List<Guid>()))
-            .ForMember(d => d.Tags, opt => opt.MapFrom(s => s.Tags ?? Array.Empty<ProductTagInput>()));
+            .ForMember(d => d.Tags, opt => opt.MapFrom(s => s.Tags ?? Array.Empty<ProductTagInput>()))
+            .ForMember(d => d.IsSharedWithGroup, opt => opt.MapFrom(s => s.IsSharedWithGroup));
 
         // 5. Query Objects -> Query DataModels
         CreateMap<GetCatalogProductsQuery, CatalogProductFilterDataModel>();
@@ -143,7 +145,10 @@ public sealed class CatalogAutoMapperProfile : Profile
                     Tags: tags,
                     CreatedAtUtc: src.CreatedAtUtc,
                     UpdatedAtUtc: src.UpdatedAtUtc,
-                    ArchivedAtUtc: src.ArchivedAtUtc);
+                    ArchivedAtUtc: src.ArchivedAtUtc,
+                    TenantId: src.TenantId,
+                    TenantGroupId: src.TenantGroupId,
+                    IsSharedWithGroup: src.IsSharedWithGroup);
             });
 
         // 8. Stock Refill Alert mappings

@@ -158,6 +158,7 @@ public class B2BMicroservicesTests : IClassFixture<WebApplicationFactory<Program
     public async Task Federated_GraphQL_Gateway_Should_Execute_Stitched_Queries_And_Mutations()
     {
         using var client = _factory.CreateClient();
+        await client.AuthenticateAsDefaultAdminAsync();
 
         // 1. Verify GraphQL SDL Schema endpoint
         var schemaRes = await client.GetAsync("/graphql/schema");
@@ -204,6 +205,7 @@ public class B2BMicroservicesTests : IClassFixture<WebApplicationFactory<Program
     public async Task Microservice_Rest_Endpoints_Should_Create_And_Transition_B2B_Lifecycle()
     {
         using var client = _factory.CreateClient();
+        await client.AuthenticateAsDefaultAdminAsync();
 
         // 1. Catalog REST
         var newProdRes = await client.PostAsJsonAsync("/api/catalog/products", new CreateCatalogProductCommand(

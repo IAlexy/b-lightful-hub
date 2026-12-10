@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\BuildingBlocks\B2B.BuildingBlocks\B2B.BuildingBlocks.csproj" />
+    <ProjectReference Include="..\..\src\Services\Auth.Service\Auth.Service.csproj" />
     <ProjectReference Include="..\..\src\Services\Catalog.Service\Catalog.Service.csproj" />
     <ProjectReference Include="..\..\src\Services\Customer.Service\Customer.Service.csproj" />
     <ProjectReference Include="..\..\src\Services\Ordering.Service\Ordering.Service.csproj" />
