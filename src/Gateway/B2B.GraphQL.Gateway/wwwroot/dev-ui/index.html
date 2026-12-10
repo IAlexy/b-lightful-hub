@@ -549,8 +549,14 @@
       const optionsHtml = tenants
         .map((t) => `<option value="${escapeHtml(t.slug)}">${escapeHtml(t.name)} (${escapeHtml(t.slug)})</option>`)
         .join('');
-      document.getElementById('google-tenant-select').innerHTML = optionsHtml;
-      document.getElementById('login-tenant-select').innerHTML = optionsHtml;
+      const googleSelect = document.getElementById('google-tenant-select');
+      const loginSelect = document.getElementById('login-tenant-select');
+      googleSelect.innerHTML = optionsHtml;
+      loginSelect.innerHTML = optionsHtml;
+      if (tenants.some((t) => t.slug === 'b-lightful-default')) {
+        googleSelect.value = 'b-lightful-default';
+        loginSelect.value = 'b-lightful-default';
+      }
       document.getElementById('superadmin-tenant-filter').innerHTML =
         '<option value="">Default (My Token Tenant)</option>' +
         tenants.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)} (${escapeHtml(t.slug)})</option>`).join('');
